@@ -11,6 +11,7 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
+  scrollPastEnd,
 } from "@codemirror/view";
 import { useEffect, useMemo, useRef } from "react";
 import type { Diagnostic } from "../../domain/build";
@@ -80,6 +81,10 @@ export function Editor({
       search({ top: true }),
       highlightSelectionMatches(),
       EditorView.lineWrapping,
+      // Writing at the end of a long file: the last line can scroll up to the middle, and
+      // the cursor keeps a third of the window below it instead of hugging the status bar.
+      scrollPastEnd(),
+      EditorView.scrollMargins.of((view) => ({ bottom: cursorBottomMargin(view.scrollDOM.clientHeight) })),
       latexLanguage,
       editorTheme,
       EditorView.editorAttributes.of({ class: cursorStyle === "block" ? "cm-block-cursor" : "" }),
@@ -168,6 +173,14 @@ export function Editor({
 }
 
 const NONE: readonly Diagnostic[] = [];
+
+/**
+ * Room kept below the cursor when typing or moving scrolls the editor: a third of its
+ * height, so the line being written sits around the middle (as in VS Code or Overleaf).
+ */
+export function cursorBottomMargin(editorHeight: number): number {
+  return Math.max(0, Math.round(editorHeight / 3));
+}
 
 /** How long the line a ⌘-click jumped to stays highlighted. */
 const FLASH_MS = 1800;

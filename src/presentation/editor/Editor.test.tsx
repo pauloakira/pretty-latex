@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Editor, type CursorStyle } from "./Editor";
+import { cursorBottomMargin, Editor, type CursorStyle } from "./Editor";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,6 +26,13 @@ describe("Editor", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("keeps a third of the editor below the cursor when it scrolls", () => {
+    const view = mount("a\nb\n");
+    Object.defineProperty(view.scrollDOM, "clientHeight", { configurable: true, value: 900 });
+    const bottoms = view.state.facet(EditorView.scrollMargins).map((margins) => margins(view)?.bottom);
+    expect(bottoms).toContain(300);
   });
 
   it("shows the document with line numbers", () => {
@@ -100,5 +107,13 @@ describe("Editor", () => {
   it("highlights the active line", () => {
     mount("one\ntwo");
     expect(container.querySelector(".cm-activeLine")).not.toBeNull();
+  });
+});
+
+describe("cursorBottomMargin", () => {
+  it("is a third of the editor height, never negative", () => {
+    expect(cursorBottomMargin(900)).toBe(300);
+    expect(cursorBottomMargin(100)).toBe(33);
+    expect(cursorBottomMargin(0)).toBe(0);
   });
 });
