@@ -319,6 +319,7 @@ export default function App({
           repo.status && (
             <GitPanel
               status={repo.status}
+              project={several && gitFolder && roots.includes(gitFolder) ? basename(gitFolder) : null}
               unsaved={unsavedInRepo(repo.status.root, workspace.dirtyPaths)}
               busy={repo.busy}
               result={repo.result}

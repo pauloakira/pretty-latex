@@ -114,6 +114,29 @@ fn is_source(path: &Path) -> bool {
         .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
 }
 
+/// True for a folder, false for a file (a dropped path); an error when it doesn't exist.
+#[tauri::command]
+pub fn is_folder(path: String) -> Result<bool, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?;
+    Ok(meta.is_dir())
+}
+
+/// Shows `path` selected in a Finder window.
+#[tauri::command]
+pub fn reveal_in_finder(path: String) -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(&path)
+        .status()
+        .map_err(|e| format!("Couldn't open Finder: {e}"))
+        .and_then(|status| {
+            status
+                .success()
+                .then_some(())
+                .ok_or_else(|| format!("Finder couldn't show {path}"))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
