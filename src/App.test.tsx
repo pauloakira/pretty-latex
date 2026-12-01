@@ -661,6 +661,25 @@ describe("several projects in one window", () => {
     expect(tabTitles()).toEqual(["main.tex"]);
     expect(fake.disk.get("/papers/talk/main.tex")).toBe("\\documentclass{beamer}");
   });
+
+  it("adds a project from a right-click on the tree, on a project or on empty space", async () => {
+    const fake = await mount(twoProjects, session(["/papers/thesis"], ["/papers/thesis/main.tex"], "/papers/thesis/main.tex"));
+    showTree();
+    const rightClick = (target: Element) =>
+      act(() => target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 300 })));
+
+    rightClick(container.querySelector(".tree-body") as Element);
+    expect(container.querySelectorAll(".tree-menu [role=menuitem]")).toHaveLength(1);
+    fake.state.nextFolder = "/papers/talk";
+    await act(async () => container.querySelector<HTMLButtonElement>(".tree-menu-add")?.click());
+    await settle();
+    expect(rootRows()).toEqual(["thesis", "talk"]);
+    expect(container.querySelector(".tree-menu")).toBeNull();
+
+    rightClick(container.querySelector(".tree-root") as Element);
+    expect(container.querySelector(".tree-menu-title")?.textContent).toBe("thesis");
+    expect(container.querySelector(".tree-menu-add")).not.toBeNull();
+  });
 });
 
 describe("windows", () => {

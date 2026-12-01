@@ -513,6 +513,13 @@ button.rail-icon-active {
   overflow-y: auto;
 }
 
+/* Fills the panel, so a right-click below the last row still opens the tree's menu. */
+.tree-body {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
 .tree-panel .pane-caption,
 .tree-panel .pane-empty {
   padding: 0 8px;
