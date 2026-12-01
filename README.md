@@ -52,12 +52,15 @@ Prerequisites, uninstalling and troubleshooting are in **[INSTALL.md](INSTALL.md
   keeps your page. Hide the PDF (⌘\\), or expand it to the whole window (⇧⌘\\).
 - **SyncTeX.** ⌘↵ in the editor jumps to that spot in the PDF. ⌘-click in the PDF jumps to
   the source line.
-- **File tree.** Open a folder (⇧⌘O) to see its source files. The tree folds to a thin rail
-  (⌘B).
+- **Several projects in one tree.** Add project folders with ⇧⌘O, the **+** or by dropping
+  them on the window. Each one folds like a folder and shows its unsaved files, git
+  changes and last build; files from elsewhere are listed under "Other". The PDF, the
+  build badge and the git panel follow the active tab's project. The tree folds to a thin
+  rail (⌘B).
 - **Git.** Tick files, commit and push from a small panel (⇧⌘G). It uses your own `git`,
   config and keys.
-- **Several windows.** Each window holds one project (⇧⌘N). All of them come back on the
-  next launch.
+- **Several windows.** Open another window with ⇧⌘N. Every window and its projects come
+  back on the next launch.
 - **Never loses work by accident.** Closing a window or quitting with unsaved files asks
   Save / Don't Save / Cancel.
 - **Native.** Double-click a `.tex` in Finder to open it. No account and no network access.
@@ -75,7 +78,7 @@ details, such as the citation preview, aren't built yet.
 
 | Action | Shortcut |
 |--------|----------|
-| New file / open file / open folder | ⌘N / ⌘O / ⇧⌘O |
+| New file / open file / add project folder | ⌘N / ⌘O / ⇧⌘O |
 | Save (and build) / save as | ⌘S / ⇧⌘S |
 | Close tab / next tab / previous tab | ⌘W / ⇧⌘] / ⇧⌘[ |
 | New window / close window | ⇧⌘N / ⇧⌘W |
