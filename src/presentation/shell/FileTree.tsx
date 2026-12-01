@@ -27,12 +27,14 @@ type Props = {
   onDismissNotice: () => void;
 };
 
-type Menu = { root: string; x: number; y: number };
+/** The open context menu: a project's, or (root null) the tree's own. */
+type Menu = { root: string | null; x: number; y: number };
 
 /**
  * The window's projects (designs B4, B5): each root folds like a folder and shows its
  * status; loose files sit under "Other". Right-click a root for build, git, Finder and
- * remove. Folders inside a project start expanded; click to fold.
+ * remove, or anywhere else in the tree to add a project. Folders inside a project start
+ * expanded; click to fold.
  */
 export function FileTree({
   projects,
@@ -100,7 +102,7 @@ export function FileTree({
     </ul>
   );
 
-  const openMenu = (root: string) => (event: MouseEvent) => {
+  const openMenu = (root: string | null) => (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
     const panel = (event.currentTarget as HTMLElement).closest(".tree-panel")?.getBoundingClientRect();
@@ -177,12 +179,22 @@ export function FileTree({
   const menuProject = menu ? projects.find((p) => p.root === menu.root) : undefined;
   const menuStatus = menuProject && !menuProject.missing ? status(menuProject.root) : null;
   const act = (action: ProjectAction) => {
-    if (menu) onAction(menu.root, action);
+    if (menu?.root) onAction(menu.root, action);
     setMenu(null);
   };
+  const addFromMenu = () => {
+    setMenu(null);
+    onAddProject();
+  };
+  const addItem = (
+    <button type="button" role="menuitem" className="tree-menu-add" onClick={addFromMenu}>
+      Add project folder…
+      <span className="tree-menu-hint">⇧⌘O</span>
+    </button>
+  );
 
   return (
-    <>
+    <div className="tree-body" onContextMenu={openMenu(null)}>
       <div className="tree-header">
         <p className="pane-caption">PROJECTS{projects.length > 0 ? ` · ${projects.length}` : ""}</p>
         <button type="button" className="tree-add" aria-label="Add project folder" title="Add project folder… (⇧⌘O)" onClick={onAddProject}>
@@ -266,15 +278,27 @@ export function FileTree({
               <button type="button" role="menuitem" onClick={() => act("reveal")}>
                 Reveal in Finder
               </button>
-              <hr />
             </>
           )}
+          {addItem}
+          <hr />
           <button type="button" role="menuitem" className="tree-menu-remove" onClick={() => act("remove")}>
             Remove from window
             <span className="tree-menu-note">files stay on disk · asks if unsaved</span>
           </button>
         </div>
       )}
-    </>
+
+      {menu && menu.root === null && (
+        <div
+          className="tree-menu"
+          role="menu"
+          style={{ left: menu.x, top: menu.y }}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          {addItem}
+        </div>
+      )}
+    </div>
   );
 }
