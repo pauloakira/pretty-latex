@@ -149,11 +149,11 @@ describe("files and tabs", () => {
     await press("O", { shiftKey: true });
 
     expect(q('[aria-label="File tree"]')).not.toBeNull();
-    expect(q(".tree-panel .pane-caption")?.textContent).toBe("THESIS");
+    expect(q(".tree-panel .pane-caption")?.textContent).toBe("PROJECTS · 1");
     const rows = [...container.querySelectorAll<HTMLButtonElement>(".tree-row")];
-    expect(rows.map((row) => row.textContent)).toEqual(["▾ch", "intro.tex", "main.tex"]);
+    expect(rows.map((row) => row.textContent)).toEqual(["▾thesis", "▾ch", "intro.tex", "main.tex"]);
 
-    act(() => rows[1].click());
+    act(() => rows[2].click());
     await settle();
     expect(activeTab()).toBe("intro.tex");
     expect(q(".statusline")?.textContent).toContain("ch/intro.tex");
@@ -207,8 +207,8 @@ describe("files and tabs", () => {
 
   it("reopens the last folder and its saved tabs, skipping files that are gone", async () => {
     const session: Session = {
-      version: 1,
-      project: "/p",
+      version: 2,
+      projects: [{ root: "/p", collapsed: false }],
       tabs: ["/p/a.tex", "/p/gone.tex", "/p/b.tex"],
       active: "/p/a.tex",
     };
@@ -216,7 +216,8 @@ describe("files and tabs", () => {
     expect(tabTitles()).toEqual(["a.tex", "b.tex"]);
     expect(activeTab()).toBe("a.tex");
     act(() => button("Show file tree")?.click());
-    expect(q(".tree-panel .pane-caption")?.textContent).toBe("P");
+    expect(q(".tree-panel .pane-caption")?.textContent).toBe("PROJECTS · 1");
+    expect(q(".tree-root .tree-name")?.textContent).toBe("p");
   });
 
   it("remembers the open folder and saved tabs, but not unsaved new files", async () => {
@@ -225,7 +226,7 @@ describe("files and tabs", () => {
     await press("O", { shiftKey: true });
     state.nextFile = "/p/a.tex";
     await press("o");
-    expect(state.session).toEqual({ version: 1, project: "/p", tabs: ["/p/a.tex"], active: "/p/a.tex" });
+    expect(state.session).toEqual({ version: 2, projects: [{ root: "/p", collapsed: false }], tabs: ["/p/a.tex"], active: "/p/a.tex" });
   });
 
   it("opens files the OS hands over (a double-clicked .tex)", async () => {
@@ -360,7 +361,7 @@ describe("PDF preview", () => {
   it("builds on launch when tabs come back, so the PDF shows without saving", async () => {
     await mount(
       { "/p/main.tex": "\\documentclass{article}" },
-      { version: 1, project: null, tabs: ["/p/main.tex"], active: "/p/main.tex" },
+      { version: 2, projects: [], tabs: ["/p/main.tex"], active: "/p/main.tex" },
     );
     await afterBuild();
     expect(builds.builder.build).toHaveBeenCalledWith("/p/main.tex");
@@ -519,6 +520,149 @@ describe("git panel", () => {
   });
 });
 
+describe("several projects in one window", () => {
+  const twoProjects = {
+    "/papers/thesis/main.tex": "\\documentclass{book}",
+    "/papers/thesis/ch/one.tex": "\\chapter{One}",
+    "/papers/talk/main.tex": "\\documentclass{beamer}",
+  };
+  const session = (roots: string[], tabs: string[] = [], active: string | null = null): Session => ({
+    version: 2,
+    projects: roots.map((root) => ({ root, collapsed: false })),
+    tabs,
+    active,
+  });
+  const rootRows = () => [...container.querySelectorAll(".tree-root .tree-name")].map((el) => el.textContent);
+  const showTree = () => act(() => button("Show file tree")?.click());
+
+  it("adds folders as projects side by side, and saves them with their folding", async () => {
+    const fake = await mount(twoProjects);
+    fake.state.nextFolder = "/papers/thesis";
+    await press("O", { shiftKey: true });
+    fake.state.nextFolder = "/papers/talk";
+    await press("O", { shiftKey: true });
+    expect(q(".tree-panel .pane-caption")?.textContent).toBe("PROJECTS · 2");
+    expect(rootRows()).toEqual(["thesis", "talk"]);
+    expect(fake.files.setWindowProjects).toHaveBeenLastCalledWith(["/papers/thesis", "/papers/talk"]);
+
+    act(() => container.querySelector<HTMLButtonElement>(".tree-root")?.click());
+    await settle();
+    expect(fake.state.session?.projects).toEqual([
+      { root: "/papers/thesis", collapsed: true },
+      { root: "/papers/talk", collapsed: false },
+    ]);
+  });
+
+  it("refuses a folder inside an open project, and says why under the tree", async () => {
+    const fake = await mount(twoProjects, session(["/papers/thesis"]));
+    showTree();
+    fake.state.nextFolder = "/papers/thesis/ch";
+    await press("O", { shiftKey: true });
+    expect(rootRows()).toEqual(["thesis"]);
+    expect(q(".tree-notice")?.textContent).toContain("Can't add ch/");
+    expect(q(".tree-notice")?.textContent).toContain("inside thesis");
+  });
+
+  it("goes to the window that already has a folder among its projects", async () => {
+    const fake = await mount(twoProjects, session(["/papers/thesis"]));
+    fake.state.otherWindowRoot = "/papers/talk";
+    fake.state.nextFolder = "/papers/talk";
+    await press("O", { shiftKey: true });
+    expect(fake.files.focusProjectWindow).toHaveBeenCalledWith("/papers/talk");
+    showTree();
+    expect(rootRows()).toEqual(["thesis"]);
+  });
+
+  it("keeps a project whose folder is gone, says so, and opens nothing from it", async () => {
+    const fake = await mount(twoProjects, session(["/papers/thesis", "/papers/old"]));
+    showTree();
+    expect(q(".tree-root-missing")?.textContent).toContain("old — folder not found");
+    expect(q(".statusline")?.textContent).toContain("old: folder not found");
+    expect(fake.files.setWindowProjects).toHaveBeenLastCalledWith(["/papers/thesis"]);
+    expect(fake.state.session?.projects.map((p) => p.root)).toEqual(["/papers/thesis", "/papers/old"]);
+  });
+
+  it("lists files outside every project under Other", async () => {
+    const fake = await mount({ ...twoProjects, "/Users/me/Desktop/notes.tex": "n" }, session(["/papers/thesis"]));
+    fake.state.nextFile = "/Users/me/Desktop/notes.tex";
+    await press("o");
+    showTree();
+    const other = q('[aria-label="Other files"]');
+    expect(other?.textContent).toContain("notes.tex");
+    expect(other?.textContent).toContain("~/Desktop");
+  });
+
+  it("names the active tab's project in the status line, the badge and the PDF bar", async () => {
+    await mount(twoProjects, session(["/papers/thesis", "/papers/talk"], ["/papers/thesis/ch/one.tex", "/papers/talk/main.tex"], "/papers/thesis/ch/one.tex"));
+    expect(q(".statusline")?.textContent).toContain("thesis › ch/one.tex");
+    // Two main.tex? No: one.tex and main.tex differ, so no hints; each tab has its project's dot.
+    expect(container.querySelectorAll(".tab-project")).toHaveLength(2);
+    expect(q('[aria-label="Build status"]')?.textContent).toContain("thesis ·");
+    expect(q(".pdf-bar")?.textContent).toContain("thesis");
+  });
+
+  it("shows which project a tab is from when two tabs share a name", async () => {
+    await mount(twoProjects, session(["/papers/thesis", "/papers/talk"], ["/papers/thesis/main.tex", "/papers/talk/main.tex"]));
+    expect([...container.querySelectorAll(".tab-hint")].map((el) => el.textContent?.trim())).toEqual(["thesis", "talk"]);
+  });
+
+  it("builds only the saved file's project, and the PDF follows the active tab", async () => {
+    const fake = await mount(
+      { ...twoProjects, "/papers/thesis/build/main.pdf": "%PDF-thesis", "/papers/talk/build/main.pdf": "%PDF-talk" },
+      session(["/papers/thesis", "/papers/talk"], ["/papers/thesis/ch/one.tex", "/papers/talk/main.tex"], "/papers/thesis/ch/one.tex"),
+    );
+    await afterBuild(); // the build on launch
+    builds.builder.build.mockClear();
+
+    builds.state.next = { kind: "done", ok: true, seconds: 1, pdf: "/papers/thesis/build/main.pdf", diagnostics: [] };
+    await press("s");
+    await afterBuild();
+    await settle();
+    expect(builds.builder.build).toHaveBeenCalledTimes(1);
+    expect(builds.builder.build).toHaveBeenCalledWith("/papers/thesis/main.tex");
+    expect(pdfs.state.shown.at(-1)).toBe("%PDF-thesis");
+
+    builds.state.next = { kind: "done", ok: true, seconds: 1, pdf: "/papers/talk/build/main.pdf", diagnostics: [] };
+    await press("]", { shiftKey: true });
+    await press("s");
+    await afterBuild();
+    await settle();
+    expect(builds.builder.build).toHaveBeenLastCalledWith("/papers/talk/main.tex");
+    expect(pdfs.state.shown.at(-1)).toBe("%PDF-talk");
+
+    // Back to the thesis tab: its PDF comes back without a build.
+    await press("[", { shiftKey: true });
+    await settle();
+    expect(builds.builder.build).toHaveBeenCalledTimes(2);
+    expect(pdfs.state.shown.at(-1)).toBe("%PDF-thesis");
+    expect(fake.files.writeText).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes a project from the window, closing its tabs and asking about unsaved ones", async () => {
+    const fake = await mount(twoProjects, session(["/papers/thesis", "/papers/talk"], ["/papers/thesis/main.tex", "/papers/talk/main.tex"], "/papers/talk/main.tex"));
+    showTree();
+    await type("x");
+    const talkRow = [...container.querySelectorAll<HTMLButtonElement>(".tree-root")][1];
+    const menuFor = () =>
+      act(() => talkRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 })));
+
+    menuFor();
+    fake.state.unsavedAnswer = "cancel";
+    await act(async () => container.querySelector<HTMLButtonElement>(".tree-menu-remove")?.click());
+    await settle();
+    expect(fake.files.askUnsaved).toHaveBeenLastCalledWith(["main.tex"], false);
+    expect(rootRows()).toEqual(["thesis", "talk"]);
+
+    menuFor();
+    fake.state.unsavedAnswer = "discard";
+    await act(async () => container.querySelector<HTMLButtonElement>(".tree-menu-remove")?.click());
+    await settle();
+    expect(rootRows()).toEqual(["thesis"]);
+    expect(tabTitles()).toEqual(["main.tex"]);
+    expect(fake.disk.get("/papers/talk/main.tex")).toBe("\\documentclass{beamer}");
+  });
+});
+
 describe("windows", () => {
   it("opens a new window with ⇧⌘N", async () => {
     const fake = await mount();
@@ -526,12 +670,12 @@ describe("windows", () => {
     expect(fake.files.openWindow).toHaveBeenCalledWith(null);
   });
 
-  it("tells the app this window's folder, for its title and Finder opens", async () => {
+  it("tells the app this window's folders, for its title and Finder opens", async () => {
     const fake = await mount({ "/p/main.tex": "x" });
-    expect(fake.files.setWindowProject).toHaveBeenLastCalledWith(null);
+    expect(fake.files.setWindowProjects).toHaveBeenLastCalledWith([]);
     fake.state.nextFolder = "/p";
     await press("o", { shiftKey: true });
-    expect(fake.files.setWindowProject).toHaveBeenLastCalledWith("/p");
+    expect(fake.files.setWindowProjects).toHaveBeenLastCalledWith(["/p"]);
   });
 
   it("goes to the window that already has a folder open instead of opening it twice", async () => {
@@ -559,7 +703,7 @@ describe("windows", () => {
   });
 
   it("saves the unsaved files when closing the window says Save", async () => {
-    const fake = await mount({ "/p/a.tex": "a" }, { version: 1, project: "/p", tabs: ["/p/a.tex"], active: "/p/a.tex" });
+    const fake = await mount({ "/p/a.tex": "a" }, { version: 2, projects: [{ root: "/p", collapsed: false }], tabs: ["/p/a.tex"], active: "/p/a.tex" });
     await type("more ");
     fake.state.unsavedAnswer = "save";
     // The red button: Tauri runs the close-requested handler.
@@ -569,7 +713,7 @@ describe("windows", () => {
   });
 
   it("closes without writing on Don't Save", async () => {
-    const fake = await mount({ "/p/a.tex": "a" }, { version: 1, project: "/p", tabs: ["/p/a.tex"], active: "/p/a.tex" });
+    const fake = await mount({ "/p/a.tex": "a" }, { version: 2, projects: [{ root: "/p", collapsed: false }], tabs: ["/p/a.tex"], active: "/p/a.tex" });
     await type("more ");
     fake.state.unsavedAnswer = "discard";
     await act(async () => void (await fake.files.closeWindow()));
@@ -588,14 +732,14 @@ describe("windows", () => {
   });
 
   it("tells the app how many files are unsaved, for ⌘Q", async () => {
-    const fake = await mount({ "/p/a.tex": "a" }, { version: 1, project: "/p", tabs: ["/p/a.tex"], active: "/p/a.tex" });
+    const fake = await mount({ "/p/a.tex": "a" }, { version: 2, projects: [{ root: "/p", collapsed: false }], tabs: ["/p/a.tex"], active: "/p/a.tex" });
     expect(fake.files.setUnsavedCount).toHaveBeenLastCalledWith(0);
     await type("x");
     expect(fake.files.setUnsavedCount).toHaveBeenLastCalledWith(1);
   });
 
   it("on ⌘Q, asks about unsaved files and lets the quit go on only after Save or Don't Save", async () => {
-    const fake = await mount({ "/p/a.tex": "a" }, { version: 1, project: "/p", tabs: ["/p/a.tex"], active: "/p/a.tex" });
+    const fake = await mount({ "/p/a.tex": "a" }, { version: 2, projects: [{ root: "/p", collapsed: false }], tabs: ["/p/a.tex"], active: "/p/a.tex" });
     await type("x");
     const quit = async () => act(async () => fake.state.quitRequested?.());
 
@@ -611,7 +755,7 @@ describe("windows", () => {
   });
 
   it("starts a new window empty, without the first-launch sample", async () => {
-    await mount({}, { version: 1, project: null, tabs: [], active: null });
+    await mount({}, { version: 2, projects: [], tabs: [], active: null });
     expect(tabTitles()).toEqual([]);
     expect(q(".source-empty")?.textContent).toContain("new window");
   });

@@ -17,6 +17,7 @@ export function memoryFiles(initial: Record<string, string> = {}, session: Sessi
     discard: true,
     pending: [] as string[],
     openRequest: null as ((paths: string[]) => void) | null,
+    drop: null as ((paths: string[]) => void) | null,
     /** Another window that has this folder open. */
     otherWindowRoot: null as string | null,
     /** What the Save / Don't Save / Cancel question answers. */
@@ -59,7 +60,10 @@ export function memoryFiles(initial: Record<string, string> = {}, session: Sessi
     writeText: vi.fn(async (path: string, text: string) => {
       disk.set(path, text);
     }),
-    listProject: vi.fn(async (root: string) => listProject(root)),
+    listProject: vi.fn(async (root: string) => {
+      if (![...disk.keys()].some((p) => p.startsWith(`${root}/`))) throw new Error(`${root} doesn't exist`);
+      return listProject(root);
+    }),
     loadSession: vi.fn(async () => state.session),
     saveSession: vi.fn(async (next: Session) => {
       state.session = next;
@@ -72,8 +76,20 @@ export function memoryFiles(initial: Record<string, string> = {}, session: Sessi
       };
     }),
     openWindow: vi.fn(async (_folder: string | null) => undefined),
-    setWindowProject: vi.fn(async (_root: string | null) => undefined),
+    setWindowProjects: vi.fn(async (_roots: string[]) => undefined),
     focusProjectWindow: vi.fn(async (root: string) => root === state.otherWindowRoot),
+    isFolder: vi.fn(async (path: string) => {
+      if (disk.has(path)) return false;
+      if ([...disk.keys()].some((p) => p.startsWith(`${path}/`))) return true;
+      throw new Error(`${path} doesn't exist`);
+    }),
+    revealInFinder: vi.fn(async (_path: string) => undefined),
+    onDrop: vi.fn(async (handler: (paths: string[]) => void) => {
+      state.drop = handler;
+      return () => {
+        state.drop = null;
+      };
+    }),
     askUnsaved: vi.fn(async (_titles: string[], _quitting: boolean) => state.unsavedAnswer),
     // Like Tauri: the close-requested handler decides whether the window goes.
     closeWindow: vi.fn(async () => {
