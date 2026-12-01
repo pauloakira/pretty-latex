@@ -1,6 +1,7 @@
-//! Several windows, one project each (like VS Code): opening windows, a saved session per
-//! window so they all come back on launch, and sending files the OS opens (a
-//! double-clicked `.tex`) to the window whose project holds them.
+//! Several windows, each with its own project folders (like a VS Code multi-root
+//! workspace): opening windows, a saved session per window so they all come back on
+//! launch, and sending files the OS opens (a double-clicked `.tex`) to the window whose
+//! project holds them.
 
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -17,8 +18,8 @@ const CASCADE: f64 = 28.0;
 
 #[derive(Default)]
 pub struct Windows {
-    /// Window label → its open folder, as its frontend last reported.
-    projects: Mutex<HashMap<String, Option<String>>>,
+    /// Window label → its project folders, as its frontend last reported.
+    projects: Mutex<HashMap<String, Vec<String>>>,
     /// Files the OS asked to open before any window was listening.
     pending: Mutex<Vec<String>>,
     /// Set once a frontend has asked for pending files: from then on, files go out as events.
@@ -31,7 +32,7 @@ pub struct Windows {
 // ── Sessions ────────────────────────────────────────────────────────────────────────
 
 /// `session.json`: `{"windows": {label: session}}`. A session is the frontend's own JSON
-/// (open folder, tabs, active tab); this side only files it under its window.
+/// (project folders, tabs, active tab); this side only files it under its window.
 fn session_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -67,9 +68,13 @@ fn save_sessions(path: &Path, windows: &Map<String, Value>) -> Result<(), String
     std::fs::write(path, text).map_err(|e| format!("Couldn't save the session: {e}"))
 }
 
-/// A window with nothing open yet.
+/// A window with nothing open yet, or with just `project`.
 fn empty_session(project: Option<&str>) -> Value {
-    json!({ "version": 1, "project": project, "tabs": [], "active": null })
+    let projects: Vec<Value> = project
+        .map(|root| json!({ "root": root, "collapsed": false }))
+        .into_iter()
+        .collect();
+    json!({ "version": 2, "projects": projects, "tabs": [], "active": null })
 }
 
 /// When the main window was closed while others stayed open, the next launch would bring
@@ -202,26 +207,37 @@ pub fn restore_windows(app: &AppHandle) {
     }
 }
 
-/// The frontend reports its open folder: remembered for routing and opening, and shown as
-/// the window title (Window menu, Mission Control).
-#[tauri::command]
-pub fn set_window_project(window: WebviewWindow, root: Option<String>) {
-    let title = root
-        .as_deref()
+/// The window title for its project folders: "thesis — pretty-latex", "thesis +2 — …".
+fn window_title(roots: &[String]) -> String {
+    let Some(first) = roots
+        .first()
         .and_then(|r| Path::new(r).file_name())
-        .map(|name| format!("{} — pretty-latex", name.to_string_lossy()))
-        .unwrap_or_else(|| "pretty-latex".into());
-    let _ = window.set_title(&title);
+        .map(|name| name.to_string_lossy().into_owned())
+    else {
+        return "pretty-latex".into();
+    };
+    match roots.len() {
+        1 => format!("{first} — pretty-latex"),
+        n => format!("{first} +{} — pretty-latex", n - 1),
+    }
+}
+
+/// The frontend reports its project folders: remembered for routing and opening, and shown
+/// as the window title (Window menu, Mission Control).
+#[tauri::command]
+pub fn set_window_projects(window: WebviewWindow, roots: Vec<String>) {
+    let _ = window.set_title(&window_title(&roots));
     window
         .app_handle()
         .state::<Windows>()
         .projects
         .lock()
         .unwrap()
-        .insert(window.label().to_string(), root);
+        .insert(window.label().to_string(), roots);
 }
 
-/// Brings forward another window that already has `root` open. False when none does.
+/// Brings forward another window that already has `root` among its projects. False when
+/// none does.
 #[tauri::command]
 pub fn focus_project_window(window: WebviewWindow, root: String) -> bool {
     let app = window.app_handle();
@@ -231,7 +247,7 @@ pub fn focus_project_window(window: WebviewWindow, root: String) -> bool {
         .lock()
         .unwrap()
         .iter()
-        .find(|(label, project)| *label != window.label() && project.as_deref() == Some(&root))
+        .find(|(label, roots)| *label != window.label() && roots.contains(&root))
         .map(|(label, _)| label.clone());
     let Some(other) = owner.and_then(|label| app.get_webview_window(&label)) else {
         return false;
@@ -250,21 +266,18 @@ pub fn take_pending_files(state: tauri::State<Windows>) -> Vec<String> {
 
 // ── App events ──────────────────────────────────────────────────────────────────────
 
-/// Which window opens `path`: the one whose project folder holds it (the deepest, if
-/// projects nest), else the focused one, else main, else any.
-fn route(
-    path: &str,
-    projects: &[(String, Option<String>)],
-    focused: Option<&str>,
-) -> Option<String> {
+/// Which window opens `path`: the one with a project folder holding it (the deepest, if
+/// folders nest across windows), else the focused one (as a loose file), else main, else
+/// any.
+fn route(path: &str, projects: &[(String, Vec<String>)], focused: Option<&str>) -> Option<String> {
     let owner = projects
         .iter()
-        .filter_map(|(label, root)| {
-            let root = root.as_deref()?;
-            let inside = path.strip_prefix(root)?.starts_with('/');
-            inside.then_some((label, root.len()))
+        .flat_map(|(label, roots)| roots.iter().map(move |root| (label, root)))
+        .filter(|(_, root)| {
+            path.strip_prefix(root.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
         })
-        .max_by_key(|(_, len)| *len)
+        .max_by_key(|(_, root)| root.len())
         .map(|(label, _)| label.clone());
     owner
         .or_else(|| focused.map(str::to_string))
@@ -285,11 +298,11 @@ pub fn on_opened(app: &AppHandle, paths: Vec<String>) {
         return;
     }
     let windows = app.webview_windows();
-    let projects: Vec<(String, Option<String>)> = {
+    let projects: Vec<(String, Vec<String>)> = {
         let known = state.projects.lock().unwrap();
         windows
             .keys()
-            .map(|label| (label.clone(), known.get(label).cloned().flatten()))
+            .map(|label| (label.clone(), known.get(label).cloned().unwrap_or_default()))
             .collect()
     };
     let focused = windows
@@ -331,18 +344,18 @@ pub fn on_window_destroyed(app: &AppHandle, label: &str) {
 mod tests {
     use super::*;
 
-    fn projects(list: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+    fn projects(list: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
         list.iter()
-            .map(|(l, r)| (l.to_string(), r.map(str::to_string)))
+            .map(|(l, roots)| (l.to_string(), roots.iter().map(|r| r.to_string()).collect()))
             .collect()
     }
 
     #[test]
     fn routes_a_file_to_the_window_with_its_project() {
         let open = projects(&[
-            ("main", Some("/papers/thesis")),
-            ("w-1", Some("/papers/talk")),
-            ("w-2", None),
+            ("main", &["/papers/thesis", "/notes"]),
+            ("w-1", &["/papers/talk"]),
+            ("w-2", &[]),
         ]);
         assert_eq!(
             route("/papers/talk/slides.tex", &open, Some("main")).as_deref(),
@@ -357,13 +370,18 @@ mod tests {
             route("/papers/thesis2/x.tex", &open, Some("w-2")).as_deref(),
             Some("w-2")
         );
-        // Nobody has it: the focused window, else main.
+        // Any of a window's projects counts.
+        assert_eq!(
+            route("/notes/todo.tex", &open, Some("w-1")).as_deref(),
+            Some("main")
+        );
+        // Nobody has it: the focused window (a loose file there), else main.
         assert_eq!(route("/tmp/x.tex", &open, None).as_deref(), Some("main"));
     }
 
     #[test]
     fn prefers_the_deepest_project_when_folders_nest() {
-        let open = projects(&[("main", Some("/papers")), ("w-1", Some("/papers/thesis"))]);
+        let open = projects(&[("main", &["/papers"]), ("w-1", &["/papers/thesis"])]);
         assert_eq!(
             route("/papers/thesis/main.tex", &open, None).as_deref(),
             Some("w-1")
@@ -385,6 +403,24 @@ mod tests {
     }
 
     #[test]
+    fn titles_a_window_after_its_first_project() {
+        assert_eq!(window_title(&[]), "pretty-latex");
+        assert_eq!(window_title(&["/p/thesis".into()]), "thesis — pretty-latex");
+        assert_eq!(
+            window_title(&["/p/thesis".into(), "/p/talk".into(), "/q".into()]),
+            "thesis +2 — pretty-latex"
+        );
+    }
+
+    #[test]
+    fn a_new_window_on_a_folder_has_it_as_its_project() {
+        let session = empty_session(Some("/a"));
+        assert_eq!(session["version"], 2);
+        assert_eq!(session["projects"][0]["root"], "/a");
+        assert_eq!(empty_session(None)["projects"], json!([]));
+    }
+
+    #[test]
     fn keeps_one_session_per_window() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.json");
@@ -393,8 +429,8 @@ mod tests {
         windows.insert("w-1".into(), empty_session(Some("/b")));
         save_sessions(&path, &windows).unwrap();
         let back = load_sessions(&path).unwrap();
-        assert_eq!(back["w-1"]["project"], "/b");
-        assert_eq!(back[MAIN]["project"], "/a");
+        assert_eq!(back["w-1"]["projects"][0]["root"], "/b");
+        assert_eq!(back[MAIN]["projects"][0]["root"], "/a");
     }
 
     #[test]
@@ -403,7 +439,7 @@ mod tests {
         windows.insert("w-2".into(), empty_session(Some("/b")));
         windows.insert("w-1".into(), empty_session(Some("/a")));
         adopt_into_main(&mut windows);
-        assert_eq!(windows[MAIN]["project"], "/a");
+        assert_eq!(windows[MAIN]["projects"][0]["root"], "/a");
         assert_eq!(windows.len(), 2);
         assert!(!windows.contains_key("w-1"));
     }

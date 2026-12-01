@@ -3,6 +3,8 @@ import { aheadBehind, statusWords, type GitStatus } from "../../domain/git";
 import type { GitResult } from "../workspace/useGit";
 
 type Props = {
+  /** The project this panel is for, named when the window has several. */
+  project?: string | null;
   status: GitStatus;
   /** Repository-relative paths of open files with unsaved changes. */
   unsaved: string[];
@@ -19,7 +21,7 @@ type Props = {
  * the changed files (all ticked; untick to leave one out), a message, and Commit or
  * Commit & Push. ⌘↵ commits and pushes (commits only, without a remote).
  */
-export function GitPanel({ status, unsaved, busy, result, onCommit, onPush, onRefresh }: Props) {
+export function GitPanel({ status, project = null, unsaved, busy, result, onCommit, onPush, onRefresh }: Props) {
   const [message, setMessage] = useState("");
   // Unticked paths; new changes start ticked.
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
@@ -55,6 +57,11 @@ export function GitPanel({ status, unsaved, busy, result, onCommit, onPush, onRe
 
   return (
     <div className="git-panel">
+      {project && (
+        <p className="pane-caption git-project" title={status.root}>
+          GIT · {project.toUpperCase()}
+        </p>
+      )}
       <div className="git-head">
         <span className="git-branch" title={status.upstream ? `tracks ${status.upstream}` : "not pushed yet"}>
           ⎇ {status.branch ?? "detached HEAD"}

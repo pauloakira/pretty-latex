@@ -34,10 +34,16 @@ export interface Files {
 
   /** Opens another window, empty or on `folder`. */
   openWindow(folder: string | null): Promise<void>;
-  /** Tells the app this window's open folder (its title, where Finder opens go). */
-  setWindowProject(root: string | null): Promise<void>;
-  /** Brings forward another window that has `root` open; false when none does. */
+  /** Tells the app this window's project folders (its title, where Finder opens go). */
+  setWindowProjects(roots: string[]): Promise<void>;
+  /** Brings forward another window that has `root` among its projects; false when none does. */
   focusProjectWindow(root: string): Promise<boolean>;
+  /** True for a folder, false for a file; rejects when the path doesn't exist. */
+  isFolder(path: string): Promise<boolean>;
+  /** Shows `path` selected in a Finder window. */
+  revealInFinder(path: string): Promise<void>;
+  /** Files and folders dropped on the window. Resolves to an unsubscribe function. */
+  onDrop(handler: (paths: string[]) => void): Promise<() => void>;
   /** Save / Don't Save / Cancel for the unsaved files `titles`, before closing or quitting. */
   askUnsaved(titles: string[], quitting: boolean): Promise<UnsavedAnswer>;
   /** Asks this window to close; the close-requested handler runs first. */

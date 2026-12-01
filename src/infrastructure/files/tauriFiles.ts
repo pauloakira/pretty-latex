@@ -63,8 +63,14 @@ export const tauriFiles: Files = {
     getCurrentWebviewWindow().listen<string[]>("open-files", (event) => handler(event.payload)),
 
   openWindow: (folder) => call<void>("open_window", { folder }),
-  setWindowProject: (root) => call<void>("set_window_project", { root }),
+  setWindowProjects: (roots) => call<void>("set_window_projects", { roots }),
   focusProjectWindow: (root) => call<boolean>("focus_project_window", { root }),
+  isFolder: (path) => call<boolean>("is_folder", { path }),
+  revealInFinder: (path) => call<void>("reveal_in_finder", { path }),
+  onDrop: (handler) =>
+    getCurrentWebviewWindow().onDragDropEvent((event) => {
+      if (event.payload.type === "drop") handler(event.payload.paths);
+    }),
   async askUnsaved(titles, quitting) {
     const what = titles.length === 1 ? `${titles[0]} has` : `${titles.length} files have`;
     const answer = await message(`${what} unsaved changes. Save before ${quitting ? "quitting" : "closing"}?`, {

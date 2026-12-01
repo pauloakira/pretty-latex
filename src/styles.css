@@ -22,6 +22,8 @@
   --syn-math: #7ee0c3;
   --syn-brace: #f2c879;
   --syn-comment: #6f7a94;
+  /* The fifth project colour, after the syntax ones. */
+  --rose: #ff8fb8;
   /* iTerm's font (JetBrains Mono, Nerd Font build); plain JetBrains Mono, then SF Mono
      (ui-monospace in the webview) where it isn't installed. */
   --mono: "JetBrainsMono Nerd Font Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
@@ -499,6 +501,9 @@ button.rail-icon-active {
 }
 
 .tree-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   width: var(--tree-width);
   padding: 14px 10px;
   flex-shrink: 0;
@@ -558,6 +563,258 @@ button.rail-icon-active {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ── Several projects in one tree (designs B4, B5) ─────────── */
+
+.tree-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+
+.tree-header .pane-caption {
+  margin: 0;
+}
+
+.tree-add {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 14px;
+  line-height: 1;
+  cursor: default;
+}
+
+.tree-add:hover {
+  background: var(--glass-panel);
+  color: var(--text);
+}
+
+.tree-header + .tree-list,
+.tree-header + .pane-empty {
+  margin-top: 12px;
+}
+
+.tree-root {
+  gap: 6px;
+  padding-left: 6px;
+}
+
+.tree-root .tree-name {
+  color: var(--text-dim);
+}
+
+.tree-root-active {
+  background: rgba(126, 224, 195, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(126, 224, 195, 0.35);
+}
+
+.tree-root-active .tree-name {
+  color: var(--text);
+}
+
+.tree-swatch {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 2px;
+}
+
+.tree-swatch-empty {
+  box-sizing: border-box;
+  border: 1px solid var(--text-faint);
+}
+
+.tree-root-missing .tree-name,
+.tree-root-missing .tree-glyph {
+  color: var(--text-faint);
+}
+
+.tree-missing {
+  color: var(--warn);
+}
+
+.tree-status {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.tree-unsaved {
+  color: var(--warn);
+}
+
+.tree-changes {
+  color: var(--syn-command);
+}
+
+.tree-build-ok {
+  color: var(--ok);
+}
+
+.tree-build-failed {
+  color: var(--error);
+}
+
+.tree-project-empty {
+  padding: 2px 8px 6px 26px !important;
+}
+
+.tree-other {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.tree-other-caption {
+  margin-bottom: 6px;
+}
+
+.tree-hint {
+  flex-shrink: 0;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.tree-legend {
+  margin: auto 0 0;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--glass-panel);
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.tree-legend-faint {
+  margin-left: 6px;
+}
+
+.tree-notice {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(242, 200, 121, 0.4);
+  border-radius: 8px;
+  background: rgba(10, 13, 24, 0.85);
+}
+
+.tree-notice + .tree-legend {
+  margin-top: 10px;
+}
+
+.tree-notice p {
+  margin: 0;
+}
+
+.tree-notice-title {
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.tree-notice-detail {
+  margin-top: 6px !important;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tree-menu {
+  position: absolute;
+  z-index: 20;
+  min-width: 230px;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(14, 18, 32, 0.97);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.tree-menu-title {
+  margin: 0;
+  padding: 4px 8px 6px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.tree-menu button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: left;
+  cursor: default;
+}
+
+.tree-menu button:hover:not(:disabled) {
+  background: var(--glass-raised);
+  color: var(--text);
+}
+
+.tree-menu button:disabled {
+  color: var(--text-faint);
+}
+
+.tree-menu hr {
+  margin: 4px 2px;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.tree-menu-hint {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+.tree-menu-failed {
+  color: var(--error);
+  font-size: 10px;
+}
+
+.tree-menu .tree-menu-remove {
+  color: var(--error);
+}
+
+.tree-menu-note {
+  flex-basis: 100%;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+/* Tabs from several projects: a colour dot, and the project when two titles match. */
+.tab-project {
+  width: 6px;
+  height: 6px;
+  margin-left: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.tab-project + .tab-title {
+  padding-left: 6px;
+}
+
+.tab-hint {
+  max-width: 110px;
+  margin-left: 2px;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
 }
 
 .pane-caption {

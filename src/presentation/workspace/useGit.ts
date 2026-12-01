@@ -92,3 +92,30 @@ export function useGit(git: Git, folder: string | null) {
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * How many changed files each project folder's repository has, for the "±n" on its root
+ * row. Refreshed when the folders change, when the window comes back into focus, and on
+ * `refresh` (after saves and commits). Null for a folder outside any repository.
+ */
+export function useGitCounts(git: Git, roots: readonly string[]) {
+  const [counts, setCounts] = useState<Readonly<Record<string, number | null>>>({});
+  const key = JSON.stringify(roots);
+
+  const refresh = useCallback(async () => {
+    const list = JSON.parse(key) as string[];
+    const entries = await Promise.all(
+      list.map(async (root) => [root, await git.status(root).then((s) => (s ? s.files.length : null), () => null)] as const),
+    );
+    setCounts(Object.fromEntries(entries));
+  }, [git, key]);
+
+  useEffect(() => {
+    void refresh();
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refresh]);
+
+  return { counts, refresh };
+}

@@ -2,28 +2,40 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { activeDoc, documentsReducer, isDirty, noDocuments, type Documents } from "../../application/documents";
 import { SAMPLE_DOCUMENT } from "../../application/sampleDocument";
 import type { Files } from "../../domain/files";
-import type { Project, Session } from "../../domain/project";
+import {
+  basename,
+  nestingConflict,
+  ownerOf,
+  type OpenProject,
+  type Session,
+} from "../../domain/project";
 
 export type Notice = { text: string; tone: "info" | "error" };
+/** A short message pinned to the bottom of the tree, e.g. why a folder couldn't be added. */
+export type TreeNotice = { title: string; detail: string };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Open documents, the open folder and the session, plus the file commands behind the
- * shortcuts. Restores the last project and tabs on mount, and saves the session whenever
- * the open files change. `onSaved` runs after every successful write (it starts a build).
+ * Open documents, the window's project folders and the session, plus the file commands
+ * behind the shortcuts. Restores the last projects and tabs on mount, and saves the
+ * session whenever they change. `onSaved` runs after every successful write (it starts a
+ * build).
  */
 export function useWorkspace(files: Files, onSaved?: (path: string, text: string) => void) {
   const [documents, dispatch] = useReducer(documentsReducer, noDocuments);
-  const [project, setProject] = useState<Project | null>(null);
+  const [projects, setProjects] = useState<OpenProject[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [treeNotice, setTreeNotice] = useState<TreeNotice | null>(null);
   const [restored, setRestored] = useState(false);
 
   // Async commands read the latest state through refs, not stale closures.
   const docsRef = useRef<Documents>(documents);
   docsRef.current = documents;
-  const projectRef = useRef<Project | null>(project);
-  projectRef.current = project;
+  const projectsRef = useRef<OpenProject[]>(projects);
+  projectsRef.current = projects;
+  /** Roots of the projects that are there (not missing), for picking a file's owner. */
+  const presentRoots = () => projectsRef.current.filter((p) => !p.missing).map((p) => p.root);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
 
@@ -33,6 +45,12 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
     const timer = setTimeout(() => setNotice(null), 2500);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => {
+    if (!treeNotice) return;
+    const timer = setTimeout(() => setTreeNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [treeNotice]);
 
   const fail = useCallback((error: unknown) => setNotice({ text: message(error), tone: "error" }), []);
 
@@ -48,23 +66,21 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
     [files, fail],
   );
 
-  const loadProject = useCallback(
+  /** Lists `root` again into its project, or marks it missing when the folder is gone. */
+  const refreshProject = useCallback(
     async (root: string) => {
-      const entries = await files.listProject(root);
-      setProject({ root, entries });
+      let entries: OpenProject["entries"] | null = null;
+      try {
+        entries = await files.listProject(root);
+      } catch {
+        // Gone or unreadable: the tree says so, and nothing in it opens.
+      }
+      setProjects((current) =>
+        current.map((p) => (p.root !== root ? p : entries ? { ...p, entries, missing: false } : { ...p, missing: true })),
+      );
     },
     [files],
   );
-
-  const refreshTree = useCallback(async () => {
-    const current = projectRef.current;
-    if (!current) return;
-    try {
-      await loadProject(current.root);
-    } catch {
-      // The folder went away; keep the last listing rather than an error.
-    }
-  }, [loadProject]);
 
   // Restore the last session, then pick up files the OS asked us to open.
   useEffect(() => {
@@ -79,7 +95,23 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
       }
       if (cancelled) return;
       if (session) {
-        if (session.project) await loadProject(session.project).catch(() => undefined);
+        const restoredProjects: OpenProject[] = [];
+        const missing: string[] = [];
+        for (const { root, collapsed } of session.projects) {
+          try {
+            restoredProjects.push({ root, collapsed, entries: await files.listProject(root), missing: false });
+          } catch {
+            // Kept in the tree and the session: the user decides whether to remove it.
+            restoredProjects.push({ root, collapsed, entries: [], missing: true });
+            missing.push(basename(root));
+          }
+        }
+        if (cancelled) return;
+        setProjects(restoredProjects);
+        if (missing.length > 0) {
+          const what = missing.length === 1 ? `${missing[0]}: folder not found` : `${missing.join(", ")}: folders not found`;
+          setNotice({ text: what, tone: "error" });
+        }
         for (const path of session.tabs) {
           try {
             const text = await files.readText(path);
@@ -106,49 +138,119 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
       cancelled = true;
       unlisten?.();
     };
-  }, [files, loadProject, openPath]);
+  }, [files, openPath]);
 
-  // Tell the app which folder this window has: its title, and where Finder opens go.
-  const root = project?.root ?? null;
+  // Tell the app which folders this window has: its title, and where Finder opens go.
+  const rootsKey = JSON.stringify(projects.filter((p) => !p.missing).map((p) => p.root));
   useEffect(() => {
-    files.setWindowProject(root).catch(() => undefined);
-  }, [files, root]);
+    files.setWindowProjects(JSON.parse(rootsKey) as string[]).catch(() => undefined);
+  }, [files, rootsKey]);
+
+  // Dropping a folder on the window adds it as a project; dropping a file opens it.
+  const addProjectRef = useRef<(root: string) => Promise<boolean>>(async () => false);
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    files
+      .onDrop((paths) => {
+        void (async () => {
+          for (const path of paths) {
+            const folder = await files.isFolder(path).catch(() => null);
+            if (folder === true) await addProjectRef.current(path);
+            else if (folder === false) await openPath(path);
+          }
+        })();
+      })
+      .then((unlisten) => (cancelled ? unlisten() : (stop = unlisten)))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [files, openPath]);
 
   /** Closes this window; the close-requested handler asks about unsaved files. */
   const closeWindow = useCallback(async () => {
     await files.closeWindow().catch(fail);
   }, [files, fail]);
 
-  // Save the session when the open folder, the saved tabs or the active one change.
+  // Save the session when the projects (or their folding), the saved tabs or the active one change.
   const tabPaths = documents.docs.flatMap((doc) => (doc.path ? [doc.path] : []));
   const activePath = activeDoc(documents)?.path ?? null;
-  const sessionKey = JSON.stringify([project?.root ?? null, tabPaths, activePath]);
+  const sessionKey = JSON.stringify([projects.map((p) => ({ root: p.root, collapsed: p.collapsed })), tabPaths, activePath]);
   useEffect(() => {
     if (!restored) return;
-    const [root, tabs, active] = JSON.parse(sessionKey) as [string | null, string[], string | null];
-    files.saveSession({ version: 1, project: root, tabs, active }).catch(() => undefined);
+    const [saved, tabs, active] = JSON.parse(sessionKey) as [Session["projects"], string[], string | null];
+    files.saveSession({ version: 2, projects: saved, tabs, active }).catch(() => undefined);
   }, [files, restored, sessionKey]);
 
+  /** The project folder new files and dialogs start in: the active file's, else the first. */
+  const homeFolder = () => {
+    const path = activeDoc(docsRef.current)?.path;
+    return (path ? ownerOf(presentRoots(), path) : null) ?? presentRoots()[0];
+  };
+
   const openFile = useCallback(async () => {
-    const path = await files.pickFile(projectRef.current?.root).catch(fail);
+    const path = await files.pickFile(homeFolder()).catch(fail);
     if (path) await openPath(path);
+    // homeFolder reads refs only.
   }, [files, fail, openPath]);
 
-  /** Resolves true when a folder was opened here. */
+  /**
+   * Adds `root` to this window's projects. Already here: unfolds it. Open in another
+   * window: brings that window forward. Inside an open project, or holding one: refused,
+   * with the reason under the tree. Resolves true when the folder is in this window's tree.
+   */
+  const addProject = useCallback(
+    async (root: string) => {
+      const here = projectsRef.current.find((p) => p.root === root);
+      if (here) {
+        if (here.collapsed) setProjects((current) => current.map((p) => (p.root === root ? { ...p, collapsed: false } : p)));
+        if (here.missing) await refreshProject(root);
+        return true;
+      }
+      const conflict = nestingConflict(
+        projectsRef.current.map((p) => p.root),
+        root,
+      );
+      if (conflict) {
+        const other = basename(conflict.root);
+        setTreeNotice({
+          title: `Can't add ${basename(root)}/`,
+          detail:
+            conflict.kind === "inside"
+              ? `It's inside ${other}, which is already open.`
+              : `It holds ${other}, which is already open. Remove ${other} first.`,
+        });
+        return false;
+      }
+      if (await files.focusProjectWindow(root).catch(() => false)) return false;
+      try {
+        const entries = await files.listProject(root);
+        setProjects((current) =>
+          current.some((p) => p.root === root) ? current : [...current, { root, entries, collapsed: false, missing: false }],
+        );
+        setNotice(null);
+        setTreeNotice(null);
+        return true;
+      } catch (error) {
+        fail(error);
+        return false;
+      }
+    },
+    [files, fail, refreshProject],
+  );
+  addProjectRef.current = addProject;
+
+  /** ⇧⌘O: pick a folder and add it. Resolves true when it's in this window's tree. */
   const openFolder = useCallback(async () => {
     const root = await files.pickFolder().catch(fail);
-    if (!root) return false;
-    // Already open in another window: go there instead of opening it twice.
-    if (root !== projectRef.current?.root && (await files.focusProjectWindow(root).catch(() => false))) return false;
-    try {
-      await loadProject(root);
-      setNotice(null);
-      return true;
-    } catch (error) {
-      fail(error);
-      return false;
-    }
-  }, [files, fail, loadProject]);
+    return root ? addProject(root) : false;
+  }, [files, fail, addProject]);
+
+  const toggleProject = useCallback((root: string) => {
+    setProjects((current) => current.map((p) => (p.root === root ? { ...p, collapsed: !p.collapsed } : p)));
+  }, []);
 
   const write = useCallback(
     async (key: string, path: string): Promise<boolean> => {
@@ -160,21 +262,22 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
         dispatch({ type: "saved", key, path, text });
         onSavedRef.current?.(path, text);
         setNotice({ text: `saved ${doc.path === path ? doc.title : path}`, tone: "info" });
-        const root = projectRef.current?.root;
-        if (root && path.startsWith(`${root}/`) && doc.path !== path) await refreshTree();
+        const root = ownerOf(presentRoots(), path);
+        if (root && doc.path !== path) await refreshProject(root);
         return true;
       } catch (error) {
         fail(error);
         return false;
       }
     },
-    [files, fail, refreshTree],
+    // presentRoots reads refs only.
+    [files, fail, refreshProject],
   );
 
   const saveAs = useCallback(async () => {
     const doc = activeDoc(docsRef.current);
     if (!doc) return;
-    const dir = doc.path ? doc.path.slice(0, doc.path.lastIndexOf("/")) : projectRef.current?.root;
+    const dir = doc.path ? doc.path.slice(0, doc.path.lastIndexOf("/")) : homeFolder();
     const path = await files.pickSavePath(dir ? `${dir}/${doc.title}` : doc.title).catch(fail);
     if (path) await write(doc.key, path);
   }, [files, fail, write]);
@@ -196,13 +299,13 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
     [files],
   );
 
-  /** Saves every unsaved file, asking where for new ones. False when one wasn't saved. */
-  const saveAllUnsaved = useCallback(async () => {
-    for (const doc of docsRef.current.docs.filter(isDirty)) {
+  /** Saves every unsaved file (or those `which` picks), asking where for new ones. False when one wasn't saved. */
+  const saveAllUnsaved = useCallback(async (which: (doc: Documents["docs"][number]) => boolean = () => true) => {
+    for (const doc of docsRef.current.docs.filter((d) => isDirty(d) && which(d))) {
       let path = doc.path;
       if (!path) {
         dispatch({ type: "activate", key: doc.key });
-        const dir = projectRef.current?.root;
+        const dir = homeFolder();
         path = await files.pickSavePath(dir ? `${dir}/${doc.title}` : doc.title).catch(() => null);
         if (!path) return false;
       }
@@ -220,6 +323,30 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
       const answer = await files.askUnsaved(titles, quitting).catch(() => "cancel" as const);
       if (answer === "save") return saveAllUnsaved();
       return answer === "discard";
+    },
+    [files, saveAllUnsaved],
+  );
+
+  /**
+   * Takes `root` out of this window: its open files close (asking first about unsaved
+   * ones), the files stay on disk. Resolves false when the user cancelled.
+   */
+  const removeProject = useCallback(
+    async (root: string) => {
+      const roots = projectsRef.current.map((p) => p.root);
+      const inside = (doc: Documents["docs"][number]) => !!doc.path && ownerOf(roots, doc.path) === root;
+      const unsaved = docsRef.current.docs.filter((doc) => isDirty(doc) && inside(doc));
+      if (unsaved.length > 0) {
+        const answer = await files.askUnsaved(
+          unsaved.map((doc) => doc.title),
+          false,
+        ).catch(() => "cancel" as const);
+        if (answer === "cancel") return false;
+        if (answer === "save" && !(await saveAllUnsaved(inside))) return false;
+      }
+      for (const doc of docsRef.current.docs.filter(inside)) dispatch({ type: "close", key: doc.key });
+      setProjects((current) => current.filter((p) => p.root !== root));
+      return true;
     },
     [files, saveAllUnsaved],
   );
@@ -259,8 +386,10 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
   return {
     documents,
     active: activeDoc(documents),
-    project,
+    projects,
     notice,
+    treeNotice,
+    dismissTreeNotice: () => setTreeNotice(null),
     /** True once the last session is back (and on first launch, right away). */
     restored,
     dirtyPaths,
@@ -268,6 +397,10 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
     openPath,
     openFile,
     openFolder,
+    addProject,
+    removeProject,
+    toggleProject,
+    refreshProject,
     save,
     saveAs,
     close,

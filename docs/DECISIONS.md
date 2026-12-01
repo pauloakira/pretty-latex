@@ -101,6 +101,9 @@ the Mac App Store. Distribution is a signed, notarized `.dmg`, like pretty-markd
 
 ## D6 — Several windows, one project each (2026-11-23)
 
+> The one-project-per-window part is superseded by D9: a window now holds several
+> projects. Sessions per window, per-main-file builds and Finder routing still apply.
+
 - **⇧⌘N** opens a window (copied from the main window's config, cascaded from the focused
   one, with the same glass). **⇧⌘W** closes one, asking first if files are unsaved.
   Opening a folder that another window has open brings that window forward instead.
@@ -140,3 +143,29 @@ the Mac App Store. Distribution is a signed, notarized `.dmg`, like pretty-markd
   quit or, on Cancel, stopping it. With nothing unsaved the app quits at once.
 - **Not covered:** Quit from the Dock menu and logging out still go straight to AppKit
   and don't ask.
+
+## D9 — Several projects in one window (2026-12-01)
+
+Supersedes the "one project each" part of D6. Designs B4 and B5 on the canvas; the user's
+eight decisions are on the design card.
+
+- **A window holds a list of project folders**, each a root in the tree that folds like a
+  folder, with its colour, unsaved count (●n), git changes (±n) and last build (✓/✗).
+  ⇧⌘O, the **+** in the tree header and dropping a folder on the window add one; a root's
+  context menu builds it, opens its git panel, moves it to a new window, reveals it in
+  Finder or removes it (asking about its unsaved files; files stay on disk).
+- **Projects don't nest:** a folder inside an open project, or holding one, is refused
+  with the reason under the tree. A folder another window has brings that window forward.
+- **Everything follows the active tab's project:** the build badge, the PDF (switching
+  tabs switches PDFs), SyncTeX, the status line ("project › path") and the git panel. ⌘S
+  builds only the saved file's project. Build state is kept per project, so each root
+  keeps its last status and PDF.
+- **Loose files** (outside every project, e.g. a Finder open) are listed under "Other",
+  with their folder and no build or git status. They build on their own main file.
+- **Sessions** are version 2: `{projects: [{root, collapsed}], tabs, active}`. Version 1
+  (`project`) still loads as a one-project window. A project folder that's gone at launch
+  stays in the tree and the session as "folder not found", with a note in the status line,
+  and nothing in it opens.
+- **Finder opens** go to the window with the deepest project holding the file, else the
+  focused window as a loose file. The window title is the first project's name, "+n" for
+  the rest.

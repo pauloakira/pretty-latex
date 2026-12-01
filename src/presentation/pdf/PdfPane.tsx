@@ -8,6 +8,8 @@ import type { PdfDisplay, PdfDisplayFactory } from "./PdfDisplay";
 type Props = {
   /** The built PDF, or null before the first build. */
   path: string | null;
+  /** The project the PDF belongs to, shown after its name when the window has several. */
+  project?: string | null;
   /** Bumps after each build, so the same path reloads. */
   version: number;
   readBytes: (path: string) => Promise<Uint8Array>;
@@ -28,6 +30,7 @@ type Props = {
  */
 export function PdfPane({
   path,
+  project = null,
   version,
   readBytes,
   createDisplay,
@@ -96,7 +99,10 @@ export function PdfPane({
   return (
     <section className={expanded ? "pdf-pane pdf-pane-expanded" : "pdf-pane"} aria-label="PDF preview">
       <div className="pdf-bar">
-        <span className="pdf-name">{path ? basename(path) : "pdf"}</span>
+        <span className="pdf-name">
+          {path ? basename(path) : "pdf"}
+          {project ? ` · ${project}` : ""}
+        </span>
         {view && (
           <span className="pdf-controls">
             <span aria-label="Page">

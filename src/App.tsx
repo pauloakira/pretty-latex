@@ -5,7 +5,7 @@ import { tauriSyncTex } from "./infrastructure/synctex/tauriSyncTex";
 import type { PdfSpot, SyncTex } from "./domain/synctex";
 import { unsavedInRepo, type Git } from "./domain/git";
 import { GitPanel } from "./presentation/shell/GitPanel";
-import { useGit } from "./presentation/workspace/useGit";
+import { useGit, useGitCounts } from "./presentation/workspace/useGit";
 import type { PdfDisplayFactory } from "./presentation/pdf/PdfDisplay";
 import { PdfPane } from "./presentation/pdf/PdfPane";
 import { shortcutToFileCommand, type FileCommand } from "./application/fileShortcuts";
@@ -13,16 +13,16 @@ import { initialLayout, layoutReducer, shortcutToLayoutAction } from "./applicat
 import { isDirty } from "./application/documents";
 import { describe, mainFileFor, type Builder } from "./domain/build";
 import type { Files } from "./domain/files";
-import { relativeTo } from "./domain/project";
+import { basename, folderHint, ownerOf, projectColor, relativeTo, type OpenProject } from "./domain/project";
 import type { Tab } from "./domain/tabs";
 import { tauriBuilder } from "./infrastructure/build/tauriBuilder";
 import { tauriFiles } from "./infrastructure/files/tauriFiles";
 import { Editor } from "./presentation/editor/Editor";
-import { FileTree } from "./presentation/shell/FileTree";
+import { FileTree, type LooseFile, type ProjectAction, type ProjectStatus } from "./presentation/shell/FileTree";
 import { StatusLine } from "./presentation/shell/StatusLine";
 import { TitleBar } from "./presentation/shell/TitleBar";
 import { Workspace } from "./presentation/shell/Workspace";
-import { useBuild } from "./presentation/workspace/useBuild";
+import { IDLE_BUILD, useBuild } from "./presentation/workspace/useBuild";
 import { useWorkspace } from "./presentation/workspace/useWorkspace";
 
 type Props = {
@@ -48,21 +48,51 @@ export default function App({
 }: Props) {
   const [layout, dispatchLayout] = useReducer(layoutReducer, initialLayout);
   const build = useBuild(builder);
-  // Read at save time, so the latest open folder decides the main file.
-  const projectRef = useRef<Workspace["project"]>(null);
+  // Read at save time, so the latest projects decide the main file.
+  const projectsRef = useRef<OpenProject[]>([]);
   const gitRefresh = useRef<() => Promise<void>>(async () => undefined);
+  /** Builds the project holding `path` (only that one, decision 3 of the multi-root design). */
+  const buildFor = (path: string, text: string) => {
+    const target = buildTarget(projectsRef.current, path, text);
+    if (target) build.request(target.scope, target.main);
+  };
   const workspace = useWorkspace(files, (path, text) => {
-    const main = mainFileFor(path, text, projectRef.current);
-    if (main) build.request(main);
+    buildFor(path, text);
     void gitRefresh.current();
   });
-  const { documents, active, project, dispatch } = workspace;
-  projectRef.current = project;
+  const { documents, active, projects, dispatch } = workspace;
+  projectsRef.current = projects;
+  const roots = useMemo(() => projects.filter((p) => !p.missing).map((p) => p.root), [projects]);
+  const several = projects.length > 1;
+  const colorOf = (root: string | null) => {
+    const index = root ? projects.findIndex((p) => p.root === root) : -1;
+    return index >= 0 ? projectColor(index) : undefined;
+  };
 
-  // The repository is the open folder's, or with no folder open, the active file's.
-  const gitFolder = project?.root ?? (active?.path ? active.path.slice(0, active.path.lastIndexOf("/")) : null);
+  // The active tab's project decides the build badge, the PDF, SyncTeX and git.
+  const activeRoot = active?.path ? ownerOf(roots, active.path) : null;
+  const activeScope = active?.path ? (buildTarget(projects, active.path, active.text)?.scope ?? null) : null;
+  // An untitled tab keeps showing the last project's PDF rather than an empty pane.
+  const [lastScope, setLastScope] = useState<string | null>(null);
+  useEffect(() => {
+    if (activeScope) setLastScope(activeScope);
+  }, [activeScope]);
+  const shownScope = activeScope ?? lastScope;
+  const shown = (shownScope && build.builds[shownScope]) || IDLE_BUILD;
+  const shownRoot = shownScope && roots.includes(shownScope) ? shownScope : null;
+
+  // One git panel per project: the one chosen from a root's menu, else the active tab's.
+  const [gitChosen, setGitChosen] = useState<string | null>(null);
+  useEffect(() => setGitChosen(null), [activeRoot]);
+  const gitFolder =
+    (gitChosen && roots.includes(gitChosen) ? gitChosen : null) ??
+    activeRoot ??
+    (active?.path ? active.path.slice(0, active.path.lastIndexOf("/")) : (roots[0] ?? null));
   const repo = useGit(git, gitFolder);
-  gitRefresh.current = repo.refresh;
+  const gitCounts = useGitCounts(git, roots);
+  gitRefresh.current = async () => {
+    await Promise.all([repo.refresh(), gitCounts.refresh()]);
+  };
   const showingGit = layout.treeOpen && layout.sidePanel === "git";
   // ── SyncTeX ────────────────────────────────────────────────────────────────────
   const [cursorLine, setCursorLine] = useState<number | null>(null);
@@ -79,12 +109,12 @@ export default function App({
   /** ⌘↵ in the editor: show where this line is in the PDF. */
   const syncToPdf = async (line: number) => {
     const path = active?.path;
-    if (!build.pdf || !path) {
+    if (!shown.pdf || !path) {
       setSyncNote(path ? "build first (⌘S) to jump to the PDF" : "save the file first to jump to the PDF");
       return;
     }
     try {
-      const spot = await syncTex.forward(build.pdf, path, line);
+      const spot = await syncTex.forward(shown.pdf, path, line);
       if (!spot) {
         setSyncNote(`line ${line} isn't in the PDF`);
         return;
@@ -98,9 +128,9 @@ export default function App({
 
   /** ⌘-click in the PDF: open the source line behind it. */
   const syncToSource = async (page: number, x: number, y: number) => {
-    if (!build.pdf) return;
+    if (!shown.pdf) return;
     try {
-      const spot = await syncTex.inverse(build.pdf, page, x, y);
+      const spot = await syncTex.inverse(shown.pdf, page, x, y);
       if (!spot) {
         setSyncNote("no source line there");
         return;
@@ -125,29 +155,73 @@ export default function App({
   useEffect(() => {
     if (!workspace.restored || builtOnLaunch.current) return;
     builtOnLaunch.current = true;
-    if (!active?.path) return;
-    const main = mainFileFor(active.path, active.text, project);
-    if (main) build.request(main);
-  }, [workspace.restored, active, project, build]);
+    if (active?.path) buildFor(active.path, active.text);
+    // buildFor reads the projects through a ref.
+  }, [workspace.restored, active]);
 
   const activeDiagnostics = useMemo(
-    () => (active?.path ? build.diagnostics.filter((d) => d.file === active.path) : []),
-    [active?.path, build.diagnostics],
+    () => (active?.path ? shown.diagnostics.filter((d) => d.file === active.path) : []),
+    [active?.path, shown.diagnostics],
   );
-  const firstError = build.diagnostics.find((d) => d.severity === "error");
+  const firstError = shown.diagnostics.find((d) => d.severity === "error");
   const buildNotice =
-    build.status.kind === "unavailable"
-      ? { text: build.status.message, tone: "error" as const }
-      : build.status.kind === "failed" && firstError
-        ? { text: describe(firstError, project?.root ?? null), tone: "error" as const }
+    shown.status.kind === "unavailable"
+      ? { text: shown.status.message, tone: "error" as const }
+      : shown.status.kind === "failed" && firstError
+        ? { text: describe(firstError, shownRoot), tone: "error" as const }
         : null;
 
-  const tabs: Tab[] = documents.docs.map((doc) => ({
-    id: doc.key,
-    title: doc.title,
-    dirty: isDirty(doc),
-    path: doc.path,
-  }));
+  // A tab names its project only when another tab has the same title.
+  const titleCounts = new Map<string, number>();
+  for (const doc of documents.docs) titleCounts.set(doc.title, (titleCounts.get(doc.title) ?? 0) + 1);
+  const tabs: Tab[] = documents.docs.map((doc) => {
+    const root = doc.path ? ownerOf(roots, doc.path) : null;
+    const shared = (titleCounts.get(doc.title) ?? 0) > 1 && doc.path;
+    return {
+      id: doc.key,
+      title: doc.title,
+      dirty: isDirty(doc),
+      path: doc.path,
+      color: several ? colorOf(root) : undefined,
+      hint: shared ? (root ? basename(root) : folderHint(doc.path ?? "")) : undefined,
+    };
+  });
+
+  // ── The tree's projects: status per root, loose files, the root menu ──────────
+  const projectStatus = (root: string): ProjectStatus => {
+    const unsaved = documents.docs.filter((doc) => isDirty(doc) && doc.path && ownerOf(roots, doc.path) === root).length;
+    const kind = build.builds[root]?.status.kind;
+    return {
+      unsaved,
+      changes: gitCounts.counts[root] ?? null,
+      build: kind === "ok" ? "ok" : kind === "failed" || kind === "unavailable" ? "failed" : kind === "building" ? "building" : null,
+    };
+  };
+  const mainOf = (root: string) =>
+    projects.find((p) => p.root === root)?.entries.find((e) => !e.isDir && e.name === "main.tex")?.path ?? null;
+  const loose: LooseFile[] = documents.docs.flatMap((doc) =>
+    doc.path && !ownerOf(roots, doc.path) ? [{ path: doc.path, title: doc.title, dirty: isDirty(doc) }] : [],
+  );
+  const onProjectAction = async (root: string, action: ProjectAction) => {
+    switch (action) {
+      case "build": {
+        const main = mainOf(root);
+        if (main) build.request(root, main);
+        return;
+      }
+      case "git":
+        setGitChosen(root);
+        return dispatchLayout({ type: "showPanel", panel: "git" });
+      case "newWindow":
+        if (await workspace.removeProject(root)) await files.openWindow(root).catch(() => undefined);
+        return;
+      case "reveal":
+        return files.revealInFinder(root).catch(() => undefined);
+      case "remove":
+        await workspace.removeProject(root);
+        return;
+    }
+  };
   const openKeys = useMemo(() => documents.docs.map((doc) => doc.key), [documents.docs]);
 
   const run = async (command: FileCommand) => {
@@ -225,7 +299,8 @@ export default function App({
       <TitleBar
         tabs={tabs}
         activeTabId={documents.activeKey}
-        build={build.status}
+        build={shown.status}
+        buildProject={several && shownRoot ? basename(shownRoot) : null}
         treeOpen={layout.treeOpen}
         pdfOpen={layout.pdfOpen}
         onToggleTree={() => dispatchLayout({ type: "toggleTree" })}
@@ -244,6 +319,7 @@ export default function App({
           repo.status && (
             <GitPanel
               status={repo.status}
+              project={several && gitFolder && roots.includes(gitFolder) ? basename(gitFolder) : null}
               unsaved={unsavedInRepo(repo.status.root, workspace.dirtyPaths)}
               busy={repo.busy}
               result={repo.result}
@@ -255,8 +331,9 @@ export default function App({
         }
         pdf={
           <PdfPane
-            path={build.pdf}
-            version={build.pdfVersion}
+            path={shown.pdf}
+            version={shown.pdfVersion}
+            project={several && shownRoot ? basename(shownRoot) : null}
             readBytes={files.readBytes}
             createDisplay={createPdfDisplay}
             onHide={() => dispatchLayout({ type: "togglePdf" })}
@@ -268,10 +345,19 @@ export default function App({
         }
         tree={
           <FileTree
-            project={project}
+            projects={projects}
+            activeRoot={activeRoot}
             activePath={active?.path ?? null}
             dirtyPaths={workspace.dirtyPaths}
+            status={projectStatus}
+            canBuild={(root) => mainOf(root) !== null}
+            loose={loose}
+            notice={workspace.treeNotice}
             onOpen={(path) => void workspace.openPath(path)}
+            onToggleProject={workspace.toggleProject}
+            onAddProject={() => void run("openFolder")}
+            onAction={(root, action) => void onProjectAction(root, action)}
+            onDismissNotice={workspace.dismissTreeNotice}
           />
         }
         source={
@@ -293,13 +379,34 @@ export default function App({
       />
       <StatusLine
         pdfOpen={layout.pdfOpen}
-        location={active ? (active.path ? relativeTo(project?.root ?? null, active.path) : active.title) : null}
+        location={active ? (active.path ? locationOf(active.path, activeRoot, several) : active.title) : null}
         notice={noticeFor(workspace.notice, syncNote ? { text: syncNote, tone: "info" } : buildNotice)}
         line={active ? cursorLine : null}
-        canSync={!!build.pdf && !!active?.path}
+        canSync={!!shown.pdf && !!active?.path}
       />
     </div>
   );
+}
+
+/**
+ * What saving `path` builds, and under which scope its status and PDF are kept: the
+ * project holding it, or for a loose file, its own main file.
+ */
+function buildTarget(projects: OpenProject[], path: string, text: string): { scope: string; main: string } | null {
+  const root = ownerOf(
+    projects.filter((p) => !p.missing).map((p) => p.root),
+    path,
+  );
+  const main = mainFileFor(path, text, projects.find((p) => p.root === root) ?? null);
+  if (!main) return null;
+  return { scope: root ?? main, main };
+}
+
+/** The status line's file: relative to its project, led by the project's name when there are several. */
+function locationOf(path: string, root: string | null, several: boolean): string {
+  if (!root) return path;
+  const relative = relativeTo(root, path);
+  return several ? `${basename(root)} › ${relative}` : relative;
 }
 
 type Workspace = ReturnType<typeof useWorkspace>;

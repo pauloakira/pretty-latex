@@ -7,6 +7,8 @@ type Props = {
   tabs: Tab[];
   activeTabId: string | null;
   build: BuildStatus;
+  /** The project the build badge speaks for, when the window has several. */
+  buildProject?: string | null;
   treeOpen: boolean;
   pdfOpen: boolean;
   onToggleTree: () => void;
@@ -24,6 +26,7 @@ export function TitleBar({
   tabs,
   activeTabId,
   build,
+  buildProject = null,
   treeOpen,
   pdfOpen,
   onToggleTree,
@@ -52,6 +55,7 @@ export function TitleBar({
             key={tab.id}
             className={`tab${tab.id === activeTabId ? " tab-active" : ""}${tab.dirty ? " tab-is-dirty" : ""}`}
           >
+            {tab.color && <span className="tab-project" style={{ background: tab.color }} aria-hidden />}
             <button
               type="button"
               className="tab-title"
@@ -60,6 +64,7 @@ export function TitleBar({
               onClick={() => onSelectTab(tab.id)}
             >
               {tab.title}
+              {tab.hint && <span className="tab-hint"> {tab.hint}</span>}
             </button>
             {/* The dot marks unsaved changes; hovering the tab swaps it for the close button. */}
             {tab.dirty && <span className="tab-dirty" aria-label="unsaved" />}
@@ -77,7 +82,8 @@ export function TitleBar({
       </nav>
 
       <span className={`build-badge build-${badge.tone}`} role="status" aria-label="Build status">
-        ● {badge.text}
+        ● {buildProject ? `${buildProject} · ` : ""}
+        {badge.text}
       </span>
 
       <button
