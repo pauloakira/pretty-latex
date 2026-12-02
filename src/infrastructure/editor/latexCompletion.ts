@@ -141,7 +141,7 @@ function environmentResult(
   index: ProjectIndex,
 ): CompletionResult {
   const names = new Set([...index.environments, ...CATALOGUE_ENVIRONMENTS.map((env) => env.name)]);
-  const after = state.doc.sliceString(found.from, Math.min(state.doc.length, found.from + 400));
+  const after = state.doc.sliceString(found.from, Math.min(state.doc.length, found.from + 20_000));
   const innermost = found.opening ? null : openEnvironment(state.doc.sliceString(Math.max(0, found.from - 50_000), found.from));
   if (innermost) names.add(innermost);
 
@@ -158,8 +158,8 @@ function environmentResult(
 }
 
 /**
- * Inserting an environment name. After a fresh `\begin{` (nothing closing it yet, or only
- * what `\begin`'s own snippet left) the whole block goes in: `\begin{name}` … `\end{name}`,
+ * Inserting an environment name. After a fresh `\begin{` (nothing closing it yet, only
+ * its auto-closed `}`, or what `\begin`'s own snippet left) the whole block goes in: `\begin{name}` … `\end{name}`,
  * with the full template for figure, table, equation and the like. Inside an existing
  * \begin{…} or after \end{ only the name changes.
  */
@@ -176,8 +176,11 @@ function applyEnvironment(
   if (found.opening) {
     // What \begin's snippet leaves behind: `}`, an empty line, and `\end{typed}`.
     const leftover = new RegExp(`^\\}\\n[ \\t]*\\n[ \\t]*\\\\end\\{${escapeRegExp(typed)}\\}`).exec(rest);
-    if (leftover || !rest.startsWith("}")) {
-      const end = to + (leftover ? leftover[0].length : 0);
+    // Or just the `}` auto-closed after `\begin{`, ending the line, with no \end for it yet.
+    const autoClosed = /^\}[ \t]*(?=\n|$)/.exec(rest);
+    const fresh = !rest.startsWith("}") || (autoClosed && !closesBefore(rest, typed));
+    if (leftover || fresh) {
+      const end = to + (leftover?.[0].length ?? autoClosed?.[0].length ?? 0);
       snippet(environmentSnippet(name, ENV_TEMPLATES.get(name)))(view, null, found.commandFrom, end);
       return;
     }
@@ -201,6 +204,21 @@ export function openEnvironment(text: string): string | null {
     }
   }
   return stack.at(-1) ?? null;
+}
+
+/**
+ * True when `text` holds the \end of the \begin being typed: the first \end without a
+ * \begin of its own, named like it (`\begin{fig|}` … `\end{figure}`). An enclosing
+ * environment's \end (`\end{document}`) doesn't count.
+ */
+function closesBefore(text: string, typed: string): boolean {
+  let depth = 0;
+  for (const m of stripComments(text).matchAll(/\\(begin|end)\s*\{([^{}]*)\}/g)) {
+    if (m[1] === "begin") depth += 1;
+    else if (depth > 0) depth -= 1;
+    else return m[2] === "" || (typed !== "" && m[2].startsWith(typed));
+  }
+  return false;
 }
 
 function fileResult(found: Extract<CompletionContext, { kind: "file" }>, index: ProjectIndex): CompletionResult {

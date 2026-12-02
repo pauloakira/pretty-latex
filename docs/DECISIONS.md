@@ -201,6 +201,17 @@ Card KAN-32. A VS Code (LaTeX Workshop)-style popup, built on `@codemirror/autoc
   opens, when its tree is relisted and after a save, never while typing. The popup merges
   that scan with the open tabs when it opens; each file's facts are cached by its text, so
   only the file that changed is rescanned.
+- **Auto-closing brackets** (`closeBrackets` from the same package, added to the card
+  later): `{`, `[` and `(` add their closer or wrap the selection, typing the closer next
+  to it steps over it, and Backspace in an empty pair deletes both. Not quotes (LaTeX
+  opens them with backticks and closes them with apostrophes) and not `$`: typing `$$` for
+  display math would step over the auto-inserted dollar instead of opening `$$…$$`, so a
+  pair there does more harm than good. After an escaping backslash (`\{`, `\[`, `\(`)
+  nothing is added, since the closer would be `\}`, `\]` or `\)`. Snippets insert their
+  own braces, so they never double; `\ref{` and `\cite{` open their popups inside the
+  closed pair; and a fresh `\begin{` with its auto-closed `}` still gets the whole block,
+  while one that already has its `\end` (an unmatched `\end` named like it) is only
+  renamed.
 - **Look:** the glass tooltip of the lint messages, monospace, the accent for the
   selected row and the matched letters, a small coloured glyph per kind. A command's
   description shows on the selected row only; labels, citations and files show theirs

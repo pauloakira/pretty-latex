@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Diagnostic } from "../../domain/build";
 import { EMPTY_INDEX } from "../../application/completionIndex";
 import { editorTheme } from "../../infrastructure/editor/editorTheme";
+import { latexBrackets } from "../../infrastructure/editor/latexBrackets";
 import { latexCompletion, type IndexProvider } from "../../infrastructure/editor/latexCompletion";
 import { latexLanguage } from "../../infrastructure/editor/latexLanguage";
 
@@ -45,8 +46,8 @@ type Props = {
 
 /**
  * The LaTeX source editor (CodeMirror 6): highlighting, line numbers, active line, undo
- * (⌘Z / ⇧⌘Z), find and replace (⌘F), soft wrap, Tab to indent, and completion after a
- * backslash. One view is reused for every tab; switching swaps in that tab's saved EditorState.
+ * (⌘Z / ⇧⌘Z), find and replace (⌘F), soft wrap, Tab to indent, auto-closing brackets and
+ * completion after a backslash. One view is reused for every tab; switching swaps in that tab's saved EditorState.
  */
 export function Editor({
   docKey,
@@ -95,6 +96,7 @@ export function Editor({
       latexLanguage,
       editorTheme,
       latexCompletion((text) => indexRef.current?.(text) ?? EMPTY_INDEX),
+      latexBrackets(),
       EditorView.editorAttributes.of({ class: cursorStyle === "block" ? "cm-block-cursor" : "" }),
       // Ahead of the default keymap, where ⌘↵ inserts a blank line.
       Prec.highest(

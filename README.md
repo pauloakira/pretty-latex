@@ -52,6 +52,9 @@ Prerequisites, uninstalling and troubleshooting are in **[INSTALL.md](INSTALL.md
   `\ref{`, `\cite{` and `\input{`/`\includegraphics{` suggest the project's labels,
   `.bib` keys (with author, year and title) and files, and its own `\newcommand`s join
   the list.
+- **Auto-closing brackets.** `{`, `[` and `(` add their closer, or wrap the selected text;
+  typing the closer steps over it, and Backspace removes an empty pair. Dollars and
+  quotes are left alone.
 - **Errors where they happened.** Build errors and warnings show as gutter dots and wavy
   underlines, with the count in the badge and the first error in the status line.
 - **Live PDF.** pdf.js renders the PDF beside the editor. It reloads without a flash and
