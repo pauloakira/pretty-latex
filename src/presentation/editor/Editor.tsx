@@ -15,7 +15,9 @@ import {
 } from "@codemirror/view";
 import { useEffect, useMemo, useRef } from "react";
 import type { Diagnostic } from "../../domain/build";
+import { EMPTY_INDEX } from "../../application/completionIndex";
 import { editorTheme } from "../../infrastructure/editor/editorTheme";
+import { latexCompletion, type IndexProvider } from "../../infrastructure/editor/latexCompletion";
 import { latexLanguage } from "../../infrastructure/editor/latexLanguage";
 
 export type CursorStyle = "bar" | "block";
@@ -37,12 +39,14 @@ type Props = {
   /** The cursor's line, for the status line. */
   onCursorLine?: (line: number) => void;
   onChange?: (docKey: string, text: string) => void;
+  /** Labels, citations, macros and files the completion popup offers, for the shown document. */
+  completionIndex?: IndexProvider;
 };
 
 /**
  * The LaTeX source editor (CodeMirror 6): highlighting, line numbers, active line, undo
- * (⌘Z / ⇧⌘Z), find and replace (⌘F), soft wrap, Tab to indent. One view is reused for
- * every tab; switching swaps in that tab's saved EditorState.
+ * (⌘Z / ⇧⌘Z), find and replace (⌘F), soft wrap, Tab to indent, and completion after a
+ * backslash. One view is reused for every tab; switching swaps in that tab's saved EditorState.
  */
 export function Editor({
   docKey,
@@ -54,6 +58,7 @@ export function Editor({
   onSyncToPdf,
   onCursorLine,
   onChange,
+  completionIndex,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -66,6 +71,8 @@ export function Editor({
   onSyncRef.current = onSyncToPdf;
   const onCursorRef = useRef(onCursorLine);
   onCursorRef.current = onCursorLine;
+  const indexRef = useRef(completionIndex);
+  indexRef.current = completionIndex;
   const reportCursor = (state: EditorState) =>
     onCursorRef.current?.(state.doc.lineAt(state.selection.main.head).number);
 
@@ -87,6 +94,7 @@ export function Editor({
       EditorView.scrollMargins.of((view) => ({ bottom: cursorBottomMargin(view.scrollDOM.clientHeight) })),
       latexLanguage,
       editorTheme,
+      latexCompletion((text) => indexRef.current?.(text) ?? EMPTY_INDEX),
       EditorView.editorAttributes.of({ class: cursorStyle === "block" ? "cm-block-cursor" : "" }),
       // Ahead of the default keymap, where ⌘↵ inserts a blank line.
       Prec.highest(

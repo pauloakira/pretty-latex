@@ -120,7 +120,8 @@ function tokenInText(stream: StringStream, state: LatexState): LatexToken | null
       state.math = { close: "\\)" };
       return "math";
     }
-    stream.match(/^\\(?:[a-zA-Z@]+\*?|.)/);
+    // A lone backslash at the end of a line (just typed) still has to move the stream on.
+    if (!stream.match(/^\\(?:[a-zA-Z@]+\*?|.)/)) stream.next();
     state.afterCommand = true;
     return "command";
   }

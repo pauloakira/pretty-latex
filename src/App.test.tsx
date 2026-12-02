@@ -1,4 +1,5 @@
 import { EditorView } from "@codemirror/view";
+import { currentCompletions, startCompletion } from "@codemirror/autocomplete";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -857,5 +858,48 @@ describe("SyncTeX", () => {
     });
     await settle();
     expect(q(".workspace")?.classList.contains("workspace-pdf-expanded")).toBe(false);
+  });
+});
+
+describe("completion", () => {
+  const project = {
+    "/p/main.tex": "\\documentclass{article}\n\\newcommand{\\R}{\\mathbb{R}}\n",
+    "/p/ch/one.tex": "\\section{One}\\label{sec:one}",
+    "/p/refs.bib": "@book{knuth84, author = {Knuth, Donald}, year = 1984, title = {The TeXbook}}",
+    "/p/build/main.tex": "\\label{stale:copy}",
+  };
+  const session: Session = { version: 2, projects: [{ root: "/p", collapsed: false }], tabs: ["/p/main.tex"], active: "/p/main.tex" };
+  const view = () => EditorView.findFromDOM(q(".cm-editor") as HTMLElement)!;
+  const suggest = async (text: string) => {
+    type(text);
+    act(() => {
+      view().dispatch({ selection: { anchor: view().state.doc.length } });
+      startCompletion(view());
+    });
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    return currentCompletions(view().state).map((c) => c.label);
+  };
+
+  it("completes the active project's citations, labels and commands, skipping build/", async () => {
+    const fake = await mount(project, session);
+    await settle();
+    expect(fake.files.scanProject).toHaveBeenCalledWith("/p");
+    expect(await suggest("\\cite{")).toEqual(["knuth84"]);
+    type("}\n");
+    expect(await suggest("\\ref{")).toEqual(["sec:one"]);
+    type("}\n");
+    expect(await suggest("\\R")).toContain("\\R");
+  });
+
+  it("counts labels typed in another open tab before it's saved", async () => {
+    const fake = await mount(project, { ...session, tabs: ["/p/ch/one.tex", "/p/main.tex"], active: "/p/ch/one.tex" });
+    await settle();
+    type("\\label{sec:unsaved}");
+    act(() => [...container.querySelectorAll<HTMLElement>(".tab-title")].find((t) => t.textContent === "main.tex")?.click());
+    await settle();
+    expect(fake.files.writeText).not.toHaveBeenCalled();
+    expect(await suggest("\\ref{")).toEqual(expect.arrayContaining(["sec:one", "sec:unsaved"]));
   });
 });

@@ -150,3 +150,12 @@ describe("LaTeX tokenizer", () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 });
+
+describe("a backslash just typed", () => {
+  it("still moves the tokenizer on at the end of a line", () => {
+    expect(one("text \\")).toEqual([
+      ["text ", null],
+      ["\\", "command"],
+    ]);
+  });
+});

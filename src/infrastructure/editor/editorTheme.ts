@@ -109,6 +109,68 @@ const glassTheme = EditorView.theme(
     ".cm-diagnostic-error": { borderLeftColor: "var(--error)" },
     ".cm-diagnostic-warning": { borderLeftColor: "var(--warn)" },
     ".cm-diagnosticSource": { color: "var(--text-faint)" },
+
+    // Completion popup (VS Code-style): a glass list under the cursor, icon · name · detail.
+    ".cm-tooltip.cm-tooltip-autocomplete": {
+      backgroundColor: "rgba(20, 26, 45, 0.92)",
+      backdropFilter: "blur(14px)",
+      boxShadow: "0 10px 30px rgba(0, 0, 0, 0.35)",
+      padding: "3px 0",
+    },
+    ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+      fontFamily: "var(--mono)",
+      maxHeight: "16em",
+      minWidth: "260px",
+      maxWidth: "560px",
+    },
+    ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+      display: "flex",
+      alignItems: "center",
+      gap: "8px",
+      padding: "2px 10px 2px 6px",
+      lineHeight: "20px",
+      color: "var(--text)",
+    },
+    ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
+      backgroundColor: "rgba(126, 224, 195, 0.16)",
+      boxShadow: "inset 2px 0 0 var(--accent)",
+      color: "var(--text)",
+    },
+    ".cm-completionMatchedText": { textDecoration: "none", color: "var(--accent)", fontWeight: "600" },
+    ".cm-completionLabel": { whiteSpace: "nowrap", flexShrink: "0" },
+    // The description shows on the selected row only, as in VS Code; labels, citations
+    // and files keep theirs (the file, the authors and title) on every row.
+    ".cm-completionDetail": {
+      display: "none",
+      marginLeft: "auto",
+      paddingLeft: "16px",
+      color: "var(--text-dim)",
+      fontStyle: "normal",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap",
+      minWidth: "0",
+    },
+    "li[aria-selected] .cm-completionDetail, .cm-completion-keep-detail .cm-completionDetail": { display: "block" },
+    ".cm-completionIcon": {
+      width: "16px",
+      padding: "0",
+      opacity: "1",
+      fontSize: "11px",
+      textAlign: "center",
+      flexShrink: "0",
+    },
+    ".cm-completionIcon-command::after": { content: '"\\005C"', color: "var(--syn-command)" },
+    ".cm-completionIcon-math::after": { content: '"∑"', color: "var(--syn-math)" },
+    ".cm-completionIcon-symbol::after": { content: '"α"', color: "var(--syn-math)" },
+    ".cm-completionIcon-macro::after": { content: '"ƒ"', color: "var(--syn-brace)" },
+    ".cm-completionIcon-environment::after": { content: '"\\007B\\007D"', color: "var(--syn-env)" },
+    ".cm-completionIcon-label::after": { content: '"#"', color: "var(--syn-brace)" },
+    ".cm-completionIcon-citation::after": { content: '"❝"', color: "var(--rose)" },
+    ".cm-completionIcon-file::after": { content: '"▤"', color: "var(--text-dim)" },
+    // Tab stops of an inserted snippet (\frac{num}{den}).
+    ".cm-snippetField": { backgroundColor: "rgba(126, 224, 195, 0.12)", borderRadius: "2px" },
+    ".cm-snippetFieldPosition": { borderLeft: "1px solid var(--accent)" },
   },
   { dark: true },
 );
