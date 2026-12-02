@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
-import type { Files } from "../../domain/files";
+import type { Files, ProjectScan } from "../../domain/files";
 import { parseSession, type ProjectEntry, type Session } from "../../domain/project";
 
 const SOURCE_FILTERS = [
@@ -45,6 +45,7 @@ export const tauriFiles: Files = {
   readBytes: async (path) => new Uint8Array(await call<ArrayBuffer>("read_file_bytes", { path })),
   writeText: (path, text) => call<void>("write_text_file", { path, contents: text }),
   listProject: (root) => call<ProjectEntry[]>("list_project", { root }),
+  scanProject: (root) => call<ProjectScan>("scan_project", { root }),
 
   async loadSession() {
     const raw = await call<string | null>("read_session");

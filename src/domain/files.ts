@@ -1,5 +1,13 @@
 import type { ProjectEntry, Session } from "./project";
 
+/** What the completion index reads from a project folder in one go (skips build/). */
+export type ProjectScan = {
+  /** Every .tex, .sty, .cls and .bib file's text (large ones left out). */
+  sources: { path: string; text: string }[];
+  /** Paths of the .tex files and images, for `\input` and `\includegraphics`. */
+  files: string[];
+};
+
 /** The answer to "these files have unsaved changes": save them, throw them away, or stop. */
 export type UnsavedAnswer = "save" | "discard" | "cancel";
 
@@ -23,6 +31,8 @@ export interface Files {
   readBytes(path: string): Promise<Uint8Array>;
   writeText(path: string, text: string): Promise<void>;
   listProject(root: string): Promise<ProjectEntry[]>;
+  /** A project's .tex/.bib texts and linkable files, for the editor's completion. */
+  scanProject(root: string): Promise<ProjectScan>;
 
   loadSession(): Promise<Session | null>;
   saveSession(session: Session): Promise<void>;
