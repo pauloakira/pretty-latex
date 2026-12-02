@@ -62,6 +62,7 @@ pub fn run() {
             files::write_text_file,
             files::read_file_bytes,
             files::list_project,
+            files::scan_project,
             files::is_folder,
             files::reveal_in_finder,
             windows::read_session,

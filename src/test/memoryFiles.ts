@@ -64,6 +64,14 @@ export function memoryFiles(initial: Record<string, string> = {}, session: Sessi
       if (![...disk.keys()].some((p) => p.startsWith(`${root}/`))) throw new Error(`${root} doesn't exist`);
       return listProject(root);
     }),
+    scanProject: vi.fn(async (root: string) => {
+      const inside = [...disk.keys()].filter((p) => p.startsWith(`${root}/`) && !p.startsWith(`${root}/build/`));
+      if (inside.length === 0) throw new Error(`${root} doesn't exist`);
+      return {
+        sources: inside.filter((p) => /\.(tex|ltx|sty|cls|bib)$/i.test(p)).map((path) => ({ path, text: disk.get(path) ?? "" })),
+        files: inside.filter((p) => /\.(tex|ltx|png|jpe?g|pdf|eps|svg)$/i.test(p)),
+      };
+    }),
     loadSession: vi.fn(async () => state.session),
     saveSession: vi.fn(async (next: Session) => {
       state.session = next;

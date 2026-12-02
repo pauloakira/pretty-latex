@@ -46,6 +46,15 @@ Prerequisites, uninstalling and troubleshooting are in **[INSTALL.md](INSTALL.md
 - **Builds on save.** ⌘S runs `latexmk` from your own TeX install. Output goes to `build/`.
   `% !TEX root = …` and `% !TEX program = xelatex|lualatex` are honoured. Without them,
   chapter files build the project's `main.tex`.
+- **Completion as you type.** Type `\` for a list of commands with a short description;
+  Tab or Enter inserts one, with tab stops for its arguments. `\begin` adds the matching
+  `\end`, and figure, table, equation, align and the lists come as full templates.
+  `\ref{`, `\cite{` and `\input{`/`\includegraphics{` suggest the project's labels,
+  `.bib` keys (with author, year and title) and files, and its own `\newcommand`s join
+  the list.
+- **Auto-closing brackets.** `{`, `[` and `(` add their closer, or wrap the selected text;
+  typing the closer steps over it, and Backspace removes an empty pair. Dollars and
+  quotes are left alone.
 - **Errors where they happened.** Build errors and warnings show as gutter dots and wavy
   underlines, with the count in the badge and the first error in the status line.
 - **Live PDF.** pdf.js renders the PDF beside the editor. It reloads without a flash and
@@ -87,6 +96,7 @@ details, such as the citation preview, aren't built yet.
 | Source → PDF / PDF → source | ⌘↵ / ⌘-click |
 | Git panel / commit from it | ⇧⌘G / ⌘↵ |
 | Find and replace | ⌘F |
+| Completion: accept / close / next tab stop | Tab or ↵ / Esc / Tab |
 | Quit (asks about unsaved files) | ⌘Q |
 
 ## Develop

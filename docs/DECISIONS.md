@@ -169,3 +169,50 @@ eight decisions are on the design card.
 - **Finder opens** go to the window with the deepest project holding the file, else the
   focused window as a loose file. The window title is the first project's name, "+n" for
   the rest.
+
+## D10 — Completion: one curated catalogue and a per-project index (2026-12-02)
+
+Card KAN-32. A VS Code (LaTeX Workshop)-style popup, built on `@codemirror/autocomplete`.
+
+- **Where it opens:** after `\` (commands), in `\begin{…}`/`\end{…}` (environments), in
+  `\ref{…}` and its relatives (labels), in any `\…cite…{…}` (bibliography keys, one at a
+  time after commas) and in `\input`/`\include`/`\includegraphics` (paths). Never inside a
+  `%` comment. Tab or Enter accepts, Esc closes; with the popup closed Tab indents as
+  before, and ⌘↵ (SyncTeX) is untouched.
+- **One curated catalogue** (`domain/latexCatalogue.ts`): LaTeX core, amsmath/amssymb,
+  graphicx, hyperref, natbib/biblatex, Greek letters and common symbols, each with a short
+  description; commands with arguments insert as snippets with tab stops. Not driven by
+  `\usepackage`: a static list is predictable and small, and covers what people type.
+- **Environments:** `\begin` inserts `\begin{env}` … `\end{env}` with both names edited
+  together. Picking a name after a fresh `\begin{` inserts the whole block, with a full
+  template for figure, table, equation, align, itemize, enumerate and a few others; inside
+  an existing `\begin{…}` it only renames. After `\end{` the environment still open comes
+  first. Linked names need one cursor per name, so the editor now allows multiple
+  selections (which also turns on ⌘-click for extra cursors, as in VS Code).
+- **Project index** (`application/completionIndex.ts`): labels, `.bib` entries (author,
+  year, title), `\newcommand`/`\renewcommand`/`\providecommand`/`\DeclareMathOperator`/
+  `\def` commands and `\newenvironment`/`\newtheorem` environments, and the project's
+  `.tex` files and images. "Project" is the active tab's project (D9); a loose file
+  completes from its own text only. Open tabs count with their unsaved text.
+- **A dedicated Rust command, `scan_project`,** reads every `.tex`/`.sty`/`.cls`/`.bib`
+  (up to 1 MB each) and lists `.tex` and image files in one call, skipping hidden folders
+  and `build/`. One IPC round trip instead of one `read_text_file` per file, and
+  `list_project` hides images, which `\includegraphics` needs. It runs when a project
+  opens, when its tree is relisted and after a save, never while typing. The popup merges
+  that scan with the open tabs when it opens; each file's facts are cached by its text, so
+  only the file that changed is rescanned.
+- **Auto-closing brackets** (`closeBrackets` from the same package, added to the card
+  later): `{`, `[` and `(` add their closer or wrap the selection, typing the closer next
+  to it steps over it, and Backspace in an empty pair deletes both. Not quotes (LaTeX
+  opens them with backticks and closes them with apostrophes) and not `$`: typing `$$` for
+  display math would step over the auto-inserted dollar instead of opening `$$…$$`, so a
+  pair there does more harm than good. After an escaping backslash (`\{`, `\[`, `\(`)
+  nothing is added, since the closer would be `\}`, `\]` or `\)`. Snippets insert their
+  own braces, so they never double; `\ref{` and `\cite{` open their popups inside the
+  closed pair; and a fresh `\begin{` with its auto-closed `}` still gets the whole block,
+  while one that already has its `\end` (an unmatched `\end` named like it) is only
+  renamed.
+- **Look:** the glass tooltip of the lint messages, monospace, the accent for the
+  selected row and the matched letters, a small coloured glyph per kind. A command's
+  description shows on the selected row only; labels, citations and files show theirs
+  (file, authors and title) on every row.

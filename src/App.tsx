@@ -23,6 +23,7 @@ import { StatusLine } from "./presentation/shell/StatusLine";
 import { TitleBar } from "./presentation/shell/TitleBar";
 import { Workspace } from "./presentation/shell/Workspace";
 import { IDLE_BUILD, useBuild } from "./presentation/workspace/useBuild";
+import { useCompletionIndex } from "./presentation/workspace/useCompletionIndex";
 import { useWorkspace } from "./presentation/workspace/useWorkspace";
 
 type Props = {
@@ -62,6 +63,7 @@ export default function App({
   });
   const { documents, active, projects, dispatch } = workspace;
   projectsRef.current = projects;
+  const completionIndex = useCompletionIndex(files, projects, documents.docs, active);
   const roots = useMemo(() => projects.filter((p) => !p.missing).map((p) => p.root), [projects]);
   const several = projects.length > 1;
   const colorOf = (root: string | null) => {
@@ -371,6 +373,7 @@ export default function App({
               onSyncToPdf={(line) => void syncToPdf(line)}
               onCursorLine={setCursorLine}
               onChange={(key, text) => dispatch({ type: "edit", key, text })}
+              completionIndex={completionIndex}
             />
           ) : (
             <EmptySource />

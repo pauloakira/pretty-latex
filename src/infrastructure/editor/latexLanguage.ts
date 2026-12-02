@@ -1,5 +1,6 @@
 import { StreamLanguage, type StreamParser, type StringStream } from "@codemirror/language";
 import { Tag, tags } from "@lezer/highlight";
+import { LATEX_BRACKETS } from "./latexBrackets";
 
 /**
  * A small LaTeX tokenizer for CodeMirror. It only does what the editor colors need
@@ -120,7 +121,8 @@ function tokenInText(stream: StringStream, state: LatexState): LatexToken | null
       state.math = { close: "\\)" };
       return "math";
     }
-    stream.match(/^\\(?:[a-zA-Z@]+\*?|.)/);
+    // A lone backslash at the end of a line (just typed) still has to move the stream on.
+    if (!stream.match(/^\\(?:[a-zA-Z@]+\*?|.)/)) stream.next();
     state.afterCommand = true;
     return "command";
   }
@@ -169,7 +171,7 @@ const parser: StreamParser<LatexState> = {
   copyState: (state) => ({ ...state }),
   token: tokenize,
   tokenTable: latexTags,
-  languageData: { commentTokens: { line: "%" } },
+  languageData: { commentTokens: { line: "%" }, closeBrackets: LATEX_BRACKETS },
 };
 
 export const latexLanguage = StreamLanguage.define(parser);
