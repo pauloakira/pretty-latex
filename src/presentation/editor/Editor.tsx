@@ -1,4 +1,4 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic as LintDiagnostic } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
@@ -18,6 +18,7 @@ import type { Diagnostic } from "../../domain/build";
 import { EMPTY_INDEX } from "../../application/completionIndex";
 import { editorTheme } from "../../infrastructure/editor/editorTheme";
 import { latexBrackets } from "../../infrastructure/editor/latexBrackets";
+import { latexIndentation } from "../../infrastructure/editor/latexIndent";
 import { latexCompletion, type IndexProvider } from "../../infrastructure/editor/latexCompletion";
 import { latexLanguage } from "../../infrastructure/editor/latexLanguage";
 
@@ -46,8 +47,9 @@ type Props = {
 
 /**
  * The LaTeX source editor (CodeMirror 6): highlighting, line numbers, active line, undo
- * (⌘Z / ⇧⌘Z), find and replace (⌘F), soft wrap, Tab to indent, auto-closing brackets and
- * completion after a backslash. One view is reused for every tab; switching swaps in that tab's saved EditorState.
+ * (⌘Z / ⇧⌘Z), find and replace (⌘F), soft wrap with hanging indent, LaTeX-aware
+ * indentation, auto-closing brackets and completion after a backslash. One view is reused
+ * for every tab; switching swaps in that tab's saved EditorState.
  */
 export function Editor({
   docKey,
@@ -97,6 +99,7 @@ export function Editor({
       editorTheme,
       latexCompletion((text) => indexRef.current?.(text) ?? EMPTY_INDEX),
       latexBrackets(),
+      latexIndentation(),
       EditorView.editorAttributes.of({ class: cursorStyle === "block" ? "cm-block-cursor" : "" }),
       // Ahead of the default keymap, where ⌘↵ inserts a blank line.
       Prec.highest(
@@ -111,7 +114,7 @@ export function Editor({
           },
         ]),
       ),
-      keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+      keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
       syncedLine,
       EditorView.updateListener.of((update) => {
         if (update.docChanged) onChangeRef.current?.(shownKey.current, update.state.doc.toString());
