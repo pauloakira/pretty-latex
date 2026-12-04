@@ -216,3 +216,39 @@ Card KAN-32. A VS Code (LaTeX Workshop)-style popup, built on `@codemirror/autoc
   selected row and the matched letters, a small coloured glyph per kind. A command's
   description shows on the selected row only; labels, citations and files show theirs
   (file, authors and title) on every row.
+
+## D11 — Indentation: relative rules through an indent service (2026-12-04)
+
+Card KAN-137. Indentation that works like VS Code and Overleaf for LaTeX.
+
+- **The rules are pure and relative** (`domain/indent.ts`). A line's indentation comes
+  from the nearest code line above it: one level deeper for each thing that line opens
+  (`\begin{env}`, a `{`, `\[`, or a `[` that ends the line), one level back for each
+  closer the line itself starts with (`\end{env}`, `}`, `]`, `\]`). `document`'s body
+  isn't indented. `[`/`]` count only at the end or start of a line, so intervals like
+  `$[0,1)$` don't shift anything. Relative rules keep the author's own indentation where
+  it differs, instead of re-deriving every level from the top of the file.
+- **An `indentService`, not the stream parser's `indent` hook.** The hook only sees the
+  tokenizer state at the line start; the service sees the lines above (with Enter's
+  simulated break) and can return "don't know" inside `verbatim`, `lstlisting`, `minted`
+  and on `%` comment lines, which CodeMirror then leaves alone. The same service drives
+  Enter, the closers snapping back and Re-indent (⌥⌘\, CodeMirror's default binding;
+  the app's ⌘\ and ⇧⌘\ ignore ⌥, so it gets through).
+- **Enter between `\begin{env}` and `\end{env}`** on one line gives three lines, the
+  cursor on the indented middle one. `{|}` from the auto-closed brackets splits the same
+  way.
+- **Closers snap back while typing** (`\end{…}` typed or picked from the completion list,
+  `}`, `]`, `\]` at the start of a line), through a transaction filter that adds the
+  re-indent to the keystroke's own transaction, so one ⌘Z undoes both.
+- **Keys:** Tab inserts one indent at the cursor (to the next indent stop) or indents
+  the selected lines; Shift-Tab outdents; Backspace in a line's leading whitespace removes
+  a whole indent. Completion and snippet stops still take Tab first while active.
+- **The indent unit follows the file:** tabs, or 4 spaces when every indent is a multiple
+  of 4, else 2. It's detected when a tab's state is created (each tab keeps its own), and
+  completion snippets use it, since CodeMirror turns their leading tabs into the unit.
+- **Hanging indent for soft wrap:** a line decoration sets `--hang` to the line's
+  indentation in columns (plus `\item ` for item lines, so list text hangs under its first
+  word), and the theme turns it into `padding-left` with a negative `text-indent`. The
+  first row stays where it was and CodeMirror measures cursor, selection and underlines
+  from the real layout. One cosmetic limit: a selection over a wrapped row's start is
+  drawn from the line's left edge, not from the hang.
