@@ -72,6 +72,12 @@ Prerequisites, uninstalling and troubleshooting are in **[INSTALL.md](INSTALL.md
   back on the next launch.
 - **Never loses work by accident.** Closing a window or quitting with unsaved files asks
   Save / Don't Save / Cancel.
+- **Sees changes from other programs.** When an agent, git or another editor changes an
+  open file, its tab shows the new text within a second, keeping your place (⌘Z undoes
+  it). A tab with unsaved edits is never changed silently: a strip offers Reload or Keep
+  mine, and ⌘S asks before saving over the other program's version. A deleted file keeps
+  its tab, struck through, until ⌘S writes it back. The tree and completion follow too;
+  `build/` and `.git/` are ignored, and nothing builds until you save.
 - **Native.** Double-click a `.tex` in Finder to open it. No account and no network access.
 
 ## Screenshots

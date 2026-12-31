@@ -72,7 +72,14 @@ impl Watched {
                             .to_str()
                             .is_some_and(|name| IGNORED_DIRS.contains(&name))
                     });
-                    return (!ignored).then(|| given.join(rest));
+                    // The folder itself (its listing changed): named without a trailing slash.
+                    return (!ignored).then(|| {
+                        if rest.as_os_str().is_empty() {
+                            given.clone()
+                        } else {
+                            given.join(rest)
+                        }
+                    });
                 }
             }
         }
@@ -164,17 +171,12 @@ fn next_burst(rx: &Receiver<Raw>, watched: &Watched) -> Option<DiskChange> {
     }
 }
 
-/// Watches `roots` (recursively) and `files` for this window, replacing what it watched
-/// before. Paths that can't be watched (a missing folder) are skipped.
-#[tauri::command]
-pub fn watch_paths(
-    window: WebviewWindow,
-    roots: Vec<String>,
-    files: Vec<String>,
-) -> Result<(), String> {
-    let app = window.app_handle().clone();
-    let label = window.label().to_string();
-    let watched = Watched::new(&roots, &files);
+/// Starts watching what `watched` names; `on_change` gets each burst, from a thread of its
+/// own, until the returned watcher is dropped.
+fn start(
+    watched: Watched,
+    on_change: impl Fn(DiskChange) + Send + 'static,
+) -> Result<RecommendedWatcher, String> {
     let (tx, rx) = channel::<Raw>();
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
         let Ok(event) = result else {
@@ -192,12 +194,28 @@ pub fn watch_paths(
         // A folder that's gone is shown as missing; nothing to watch there.
         let _ = watcher.watch(&path, mode);
     }
-    let target = label.clone();
     std::thread::spawn(move || {
         while let Some(change) = next_burst(&rx, &watched) {
-            let _ = app.emit_to(target.as_str(), "disk-changed", change);
+            on_change(change);
         }
     });
+    Ok(watcher)
+}
+
+/// Watches `roots` (recursively) and `files` for this window, replacing what it watched
+/// before. Paths that can't be watched (a missing folder) are skipped.
+#[tauri::command]
+pub fn watch_paths(
+    window: WebviewWindow,
+    roots: Vec<String>,
+    files: Vec<String>,
+) -> Result<(), String> {
+    let app = window.app_handle().clone();
+    let label = window.label().to_string();
+    let target = label.clone();
+    let watcher = start(Watched::new(&roots, &files), move |change| {
+        let _ = app.emit_to(target.as_str(), "disk-changed", change);
+    })?;
     // Dropping the previous watcher closes its channel, which ends its thread.
     window
         .state::<Watchers>()
@@ -243,6 +261,7 @@ mod tests {
         assert_eq!(rel("/loose/notes.tex").as_deref(), Some("/loose/notes.tex"));
         assert_eq!(rel("/loose/other.tex"), None);
         assert_eq!(rel("/elsewhere/x.tex"), None);
+        assert_eq!(rel("/p/thesis").as_deref(), Some("/p/thesis"));
     }
 
     #[test]
@@ -333,5 +352,57 @@ mod tests {
         tx.send(Raw::Rescan).unwrap();
         assert!(next_burst(&rx, &watched()).unwrap().everything);
         drop(tx);
+    }
+
+    /// The real thing: FSEvents on a temporary folder (whose path goes through the
+    /// `/var` → `/private/var` link), reported with the path as the window named it.
+    #[test]
+    fn reports_real_changes_once_and_skips_build_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        std::fs::create_dir(dir.path().join("build")).unwrap();
+        let loose_dir = tempfile::tempdir().unwrap();
+        let loose = loose_dir
+            .path()
+            .join("notes.tex")
+            .to_string_lossy()
+            .into_owned();
+        std::fs::write(&loose, "old").unwrap();
+        let (tx, rx) = channel();
+        let _watcher = start(
+            Watched::new(std::slice::from_ref(&root), std::slice::from_ref(&loose)),
+            move |change| {
+                let _ = tx.send(change);
+            },
+        )
+        .unwrap();
+        // FSEvents needs a moment before the stream reports anything.
+        std::thread::sleep(Duration::from_millis(300));
+
+        std::fs::write(dir.path().join("main.tex"), "a").unwrap();
+        std::fs::write(dir.path().join("refs.bib"), "b").unwrap();
+        std::fs::write(dir.path().join("build/main.pdf"), "pdf").unwrap();
+        std::fs::write(&loose, "new").unwrap();
+
+        let mut seen = BTreeSet::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Ok(change) = rx.recv_timeout(Duration::from_millis(400)) {
+                assert!(!change.everything);
+                seen.extend(change.paths);
+            } else if seen.len() >= 3 {
+                break;
+            }
+        }
+        // FSEvents may also report the folder itself, whose listing changed.
+        seen.remove(&root);
+        let expected: BTreeSet<String> = [
+            format!("{root}/main.tex"),
+            format!("{root}/refs.bib"),
+            loose,
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(seen, expected);
     }
 }
