@@ -17,6 +17,7 @@ import { basename, folderHint, ownerOf, projectColor, relativeTo, type OpenProje
 import type { Tab } from "./domain/tabs";
 import { tauriBuilder } from "./infrastructure/build/tauriBuilder";
 import { tauriFiles } from "./infrastructure/files/tauriFiles";
+import { DiskNotice } from "./presentation/editor/DiskNotice";
 import { Editor } from "./presentation/editor/Editor";
 import { FileTree, type LooseFile, type ProjectAction, type ProjectStatus } from "./presentation/shell/FileTree";
 import { StatusLine } from "./presentation/shell/StatusLine";
@@ -183,6 +184,7 @@ export default function App({
       id: doc.key,
       title: doc.title,
       dirty: isDirty(doc),
+      disk: doc.missing ? "missing" : doc.conflict !== null ? "conflict" : undefined,
       path: doc.path,
       color: several ? colorOf(root) : undefined,
       hint: shared ? (root ? basename(root) : folderHint(doc.path ?? "")) : undefined,
@@ -225,6 +227,10 @@ export default function App({
     }
   };
   const openKeys = useMemo(() => documents.docs.map((doc) => doc.key), [documents.docs]);
+  const reloads = useMemo(
+    () => documents.docs.map((doc) => ({ key: doc.key, text: doc.text, version: doc.version })),
+    [documents.docs],
+  );
 
   const run = async (command: FileCommand) => {
     switch (command) {
@@ -364,17 +370,28 @@ export default function App({
         }
         source={
           active ? (
-            <Editor
-              docKey={active.key}
-              text={active.text}
-              openKeys={openKeys}
-              diagnostics={activeDiagnostics}
-              reveal={editorReveal}
-              onSyncToPdf={(line) => void syncToPdf(line)}
-              onCursorLine={setCursorLine}
-              onChange={(key, text) => dispatch({ type: "edit", key, text })}
-              completionIndex={completionIndex}
-            />
+            <>
+              {(active.missing || active.conflict !== null) && (
+                <DiskNotice
+                  title={active.title}
+                  kind={active.missing ? "missing" : "conflict"}
+                  onReload={() => dispatch({ type: "reload", key: active.key })}
+                  onKeepMine={() => dispatch({ type: "keepMine", key: active.key })}
+                />
+              )}
+              <Editor
+                docKey={active.key}
+                text={active.text}
+                openKeys={openKeys}
+                reloads={reloads}
+                diagnostics={activeDiagnostics}
+                reveal={editorReveal}
+                onSyncToPdf={(line) => void syncToPdf(line)}
+                onCursorLine={setCursorLine}
+                onChange={(key, text) => dispatch({ type: "edit", key, text })}
+                completionIndex={completionIndex}
+              />
+            </>
           ) : (
             <EmptySource />
           )

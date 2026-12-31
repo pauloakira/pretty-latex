@@ -903,3 +903,144 @@ describe("completion", () => {
     expect(await suggest("\\ref{")).toEqual(expect.arrayContaining(["sec:one", "sec:unsaved"]));
   });
 });
+
+describe("files changed on disk by other programs", () => {
+  const project = {
+    "/p/main.tex": "\\documentclass{article}\n\\begin{document}\nHello\n\\end{document}\n",
+    "/p/refs.bib": "@book{old, title = {Old}}",
+  };
+  const session: Session = { version: 2, projects: [{ root: "/p", collapsed: false }], tabs: ["/p/main.tex"], active: "/p/main.tex" };
+  /** Another program writes (or deletes, with null) these files, and the watcher reports it. */
+  const outside = async (fake: Awaited<ReturnType<typeof mount>>, changes: Record<string, string | null>) => {
+    for (const [path, text] of Object.entries(changes)) {
+      if (text === null) fake.disk.delete(path);
+      else fake.disk.set(path, text);
+    }
+    await act(async () => fake.state.diskChange?.({ paths: Object.keys(changes), everything: false }));
+    await settle();
+  };
+  const notice = () => q(".disk-notice")?.textContent ?? null;
+  const noticeButton = (label: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>(".disk-notice button")].find((b) => b.textContent === label);
+
+  it("watches the window's projects and the open files outside them", async () => {
+    const fake = await mount({ ...project, "/loose/notes.tex": "n" }, { ...session, tabs: ["/p/main.tex", "/loose/notes.tex"] });
+    expect(fake.state.watched).toEqual({ roots: ["/p"], files: ["/loose/notes.tex"] });
+  });
+
+  it("shows the new text in a clean tab, keeping the cursor, without building", async () => {
+    const fake = await mount(project, session);
+    await afterBuild();
+    const before = builds.builder.build.mock.calls.length;
+    const view = EditorView.findFromDOM(q(".cm-editor") as HTMLElement)!;
+    const hello = editorText()!.indexOf("Hello");
+    act(() => view.dispatch({ selection: { anchor: hello } }));
+
+    await outside(fake, { "/p/main.tex": "% added by an agent\n" + project["/p/main.tex"] });
+    expect(editorText()).toContain("% added by an agent");
+    expect(view.state.sliceDoc(view.state.selection.main.head, view.state.selection.main.head + 5)).toBe("Hello");
+    expect(q(".tab-dirty")).toBeNull();
+    expect(notice()).toBeNull();
+    await afterBuild();
+    expect(builds.builder.build.mock.calls.length).toBe(before);
+  });
+
+  it("never touches a tab with unsaved edits: offers Reload or Keep mine", async () => {
+    const fake = await mount(project, session);
+    type("% mine");
+    await outside(fake, { "/p/main.tex": "theirs\n" });
+    expect(editorText()).toContain("% mine");
+    expect(notice()).toContain("main.tex changed on disk");
+    expect(q(".tab-conflict")).not.toBeNull();
+
+    act(() => noticeButton("Reload")?.click());
+    expect(editorText()).toBe("theirs\n");
+    expect(notice()).toBeNull();
+    expect(q(".tab-dirty")).toBeNull();
+  });
+
+  it("Keep mine keeps the edits, and the next ⌘S saves them over the disk version", async () => {
+    const fake = await mount(project, session);
+    type("% mine");
+    await outside(fake, { "/p/main.tex": "theirs\n" });
+    act(() => noticeButton("Keep mine")?.click());
+    expect(notice()).toBeNull();
+    expect(editorText()).toContain("% mine");
+    await press("s");
+    expect(fake.files.confirmOverwrite).not.toHaveBeenCalled();
+    expect(fake.disk.get("/p/main.tex")).toContain("% mine");
+  });
+
+  it("asks before ⌘S saves over a file that changed on disk, even before the watcher said so", async () => {
+    const fake = await mount(project, session);
+    type("% mine");
+    fake.disk.set("/p/main.tex", "theirs\n");
+    await press("s");
+    expect(fake.files.confirmOverwrite).toHaveBeenCalledWith("main.tex");
+    expect(fake.disk.get("/p/main.tex")).toBe("theirs\n");
+    expect(notice()).toContain("changed on disk");
+
+    fake.state.overwrite = true;
+    await press("s");
+    expect(fake.disk.get("/p/main.tex")).toContain("% mine");
+    expect(notice()).toBeNull();
+  });
+
+  it("ignores its own saves: no reload, no notice", async () => {
+    const fake = await mount(project, session);
+    type("% saved");
+    await press("s");
+    await outside(fake, { "/p/main.tex": fake.disk.get("/p/main.tex")! });
+    expect(notice()).toBeNull();
+    expect(fake.files.confirmOverwrite).not.toHaveBeenCalled();
+    expect(editorText()).toContain("% saved");
+  });
+
+  it("keeps a deleted file's tab and text, marked missing, and ⌘S writes it back", async () => {
+    const fake = await mount(project, session);
+    await outside(fake, { "/p/main.tex": null });
+    expect(tabTitles()).toEqual(["main.tex"]);
+    expect(editorText()).toContain("Hello");
+    expect(q(".tab-missing")).not.toBeNull();
+    expect(notice()).toContain("deleted or moved");
+    await press("s");
+    expect(fake.disk.get("/p/main.tex")).toContain("Hello");
+    expect(q(".tab-missing")).toBeNull();
+    expect(notice()).toBeNull();
+  });
+
+  it("shows files other programs create or delete in the tree, and indexes new citation keys", async () => {
+    const fake = await mount(project, session);
+    act(() => button("Show file tree")?.click());
+    await outside(fake, { "/p/appendix.tex": "\\section{A}", "/p/refs.bib": "@book{fresh, title = {New}}" });
+    expect(q('[aria-label="File tree"]')?.textContent).toContain("appendix.tex");
+    type("\n");
+    const view = EditorView.findFromDOM(q(".cm-editor") as HTMLElement)!;
+    type("\\cite{");
+    act(() => {
+      view.dispatch({ selection: { anchor: view.state.doc.length } });
+      startCompletion(view);
+    });
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(currentCompletions(view.state).map((c) => c.label)).toEqual(["fresh"]);
+
+    await outside(fake, { "/p/appendix.tex": null });
+    expect(q('[aria-label="File tree"]')?.textContent).not.toContain("appendix.tex");
+  });
+
+  it("covers loose files too", async () => {
+    const fake = await mount({ "/loose/notes.tex": "old" }, { version: 2, projects: [], tabs: ["/loose/notes.tex"], active: "/loose/notes.tex" });
+    await outside(fake, { "/loose/notes.tex": "new" });
+    expect(editorText()).toBe("new");
+  });
+
+  it("catches changes the watcher missed when the window comes to the front", async () => {
+    const fake = await mount(project, session);
+    fake.disk.set("/p/main.tex", "changed while away\n");
+    await act(async () => fake.state.focus?.());
+    await settle();
+    expect(editorText()).toBe("changed while away\n");
+  });
+});

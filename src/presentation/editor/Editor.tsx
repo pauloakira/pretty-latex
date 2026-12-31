@@ -1,8 +1,8 @@
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { bracketMatching } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic as LintDiagnostic } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
+import { EditorState, Prec, StateEffect, StateField, Transaction, type TransactionSpec } from "@codemirror/state";
 import {
   Decoration,
   drawSelection,
@@ -30,6 +30,11 @@ type Props = {
   text: string;
   /** Keys still open; states for any others are dropped. */
   openKeys?: readonly string[];
+  /**
+   * Each open document's text and how many times it was replaced from disk. When the
+   * count moves, the editor takes the new text (the tab shown or one in the background).
+   */
+  reloads?: readonly { key: string; text: string; version: number }[];
   cursorStyle?: CursorStyle;
   /** Build errors and warnings for the shown document, marked in the gutter and text. */
   diagnostics?: readonly Diagnostic[];
@@ -53,6 +58,7 @@ export function Editor({
   docKey,
   text,
   openKeys,
+  reloads,
   cursorStyle = "block",
   diagnostics = NONE,
   reveal,
@@ -174,15 +180,59 @@ export function Editor({
     current.dispatch(setDiagnostics(current.state, toLint(current.state.doc, diagnostics)));
   }, [docKey, diagnostics]);
 
+  // Text replaced from disk (another program changed the file): change only what differs,
+  // so the cursor and the scroll stay where they were as far as the new text allows. It's
+  // one undo step, so ⌘Z brings back the text from before the reload.
+  const versions = useRef(new Map<string, number>());
+  useEffect(() => {
+    if (!reloads) return;
+    for (const { key, text: next, version } of reloads) {
+      if ((versions.current.get(key) ?? 0) === version) continue;
+      versions.current.set(key, version);
+      const current = view.current;
+      const shown = current && key === shownKey.current;
+      const state = shown ? current.state : states.current.get(key);
+      // Never shown yet: its state will be made from the new text.
+      if (!state) continue;
+      const spec = reloadSpec(state.doc.toString(), next);
+      if (!spec) continue;
+      if (shown) current.dispatch(spec);
+      else states.current.set(key, state.update(spec).state);
+    }
+  }, [reloads]);
+
   useEffect(() => {
     if (!openKeys) return;
     for (const key of states.current.keys()) if (!openKeys.includes(key)) states.current.delete(key);
+    for (const key of versions.current.keys()) if (!openKeys.includes(key)) versions.current.delete(key);
   }, [openKeys]);
 
   return <div className="editor" ref={host} />;
 }
 
 const NONE: readonly Diagnostic[] = [];
+
+/**
+ * The change from `before` to `after` as one replacement of the part that differs (the
+ * common start and end stay), marked as a reload and kept apart from typing in the undo
+ * history. Null when the texts are the same.
+ */
+export function reloadSpec(before: string, after: string): TransactionSpec | null {
+  if (before === after) return null;
+  let start = 0;
+  const shorter = Math.min(before.length, after.length);
+  while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) start++;
+  let end = 0;
+  while (
+    end < shorter - start &&
+    before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)
+  )
+    end++;
+  return {
+    changes: { from: start, to: before.length - end, insert: after.slice(start, after.length - end) },
+    annotations: [Transaction.userEvent.of("reload"), isolateHistory.of("full")],
+  };
+}
 
 /**
  * Room kept below the cursor when typing or moving scrolls the editor: a third of its

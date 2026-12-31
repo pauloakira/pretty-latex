@@ -76,3 +76,76 @@ describe("documentsReducer", () => {
     expect(activeDoc(state)?.path).toBe("/b.tex");
   });
 });
+
+describe("outside changes (reconcile)", () => {
+  const opened = (text = "a") => run({ type: "open", path: "/p/a.tex", text });
+  const edited = (text: string) => {
+    const state = opened();
+    return documentsReducer(state, { type: "edit", key: state.activeKey as string, text });
+  };
+  const disk = (state: Documents, text: string | null) => documentsReducer(state, { type: "disk", path: "/p/a.tex", text });
+
+  it("reloads a clean tab with the new text, and tells the editor to follow", () => {
+    const doc = disk(opened(), "b").docs[0];
+    expect(doc).toMatchObject({ text: "b", savedText: "b", conflict: null, version: 1 });
+    expect(isDirty(doc)).toBe(false);
+  });
+
+  it("never changes a tab with unsaved edits: the disk text waits as a conflict", () => {
+    const doc = disk(edited("mine"), "theirs").docs[0];
+    expect(doc).toMatchObject({ text: "mine", savedText: "a", conflict: "theirs", version: 0 });
+  });
+
+  it("Reload takes the disk text, Keep mine keeps the edits and counts the disk text as seen", () => {
+    const conflicted = disk(edited("mine"), "theirs");
+    const key = conflicted.activeKey as string;
+    const reloaded = documentsReducer(conflicted, { type: "reload", key }).docs[0];
+    expect(reloaded).toMatchObject({ text: "theirs", savedText: "theirs", conflict: null, version: 1 });
+    expect(isDirty(reloaded)).toBe(false);
+    const kept = documentsReducer(conflicted, { type: "keepMine", key }).docs[0];
+    expect(kept).toMatchObject({ text: "mine", savedText: "theirs", conflict: null, version: 0 });
+    expect(isDirty(kept)).toBe(true);
+  });
+
+  it("changes nothing when the disk holds what the tab last saved (the app's own save)", () => {
+    const state = opened();
+    expect(disk(state, "a")).toBe(state);
+    const saved = documentsReducer(edited("ab"), { type: "saved", key: "doc-1", path: "/p/a.tex", text: "ab" });
+    expect(disk(saved, "ab")).toBe(saved);
+  });
+
+  it("counts a tab as saved when the disk already holds its text", () => {
+    const doc = disk(edited("same"), "same").docs[0];
+    expect(doc).toMatchObject({ text: "same", savedText: "same", version: 0 });
+    expect(isDirty(doc)).toBe(false);
+  });
+
+  it("drops a conflict when the disk goes back to what the tab knew", () => {
+    const doc = disk(disk(edited("mine"), "theirs"), "a").docs[0];
+    expect(doc.conflict).toBeNull();
+    expect(doc.text).toBe("mine");
+  });
+
+  it("keeps a deleted file's tab and text, marked missing and unsaved, until it's saved or back", () => {
+    const gone = disk(opened(), null);
+    expect(gone.docs[0]).toMatchObject({ text: "a", missing: true });
+    expect(isDirty(gone.docs[0])).toBe(true);
+    const back = disk(gone, "a").docs[0];
+    expect(back.missing).toBe(false);
+    expect(isDirty(back)).toBe(false);
+    const saved = documentsReducer(gone, { type: "saved", key: "doc-1", path: "/p/a.tex", text: "a" }).docs[0];
+    expect(saved.missing).toBe(false);
+  });
+
+  it("catches up with the disk when an open file is opened again", () => {
+    const state = documentsReducer(opened(), { type: "open", path: "/p/a.tex", text: "new" });
+    expect(state.docs).toHaveLength(1);
+    expect(state.docs[0]).toMatchObject({ text: "new", version: 1 });
+  });
+
+  it("leaves other files alone", () => {
+    const state = run({ type: "open", path: "/p/a.tex", text: "a" }, { type: "open", path: "/p/b.tex", text: "b" });
+    const next = documentsReducer(state, { type: "disk", path: "/p/a.tex", text: "A" });
+    expect(next.docs[1]).toBe(state.docs[1]);
+  });
+});

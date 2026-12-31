@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { activeDoc, documentsReducer, isDirty, noDocuments, type Documents } from "../../application/documents";
 import { SAMPLE_DOCUMENT } from "../../application/sampleDocument";
-import type { Files } from "../../domain/files";
+import type { DiskChange, Files } from "../../domain/files";
 import {
   basename,
   nestingConflict,
@@ -66,9 +66,13 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
     [files, fail],
   );
 
-  /** Lists `root` again into its project, or marks it missing when the folder is gone. */
+  /**
+   * Lists `root` again into its project, or marks it missing when the folder is gone.
+   * With `keepIfSame`, an unchanged listing keeps the old one, so nothing downstream
+   * (the completion index) redoes its work.
+   */
   const refreshProject = useCallback(
-    async (root: string) => {
+    async (root: string, keepIfSame = false) => {
       let entries: OpenProject["entries"] | null = null;
       try {
         entries = await files.listProject(root);
@@ -76,10 +80,38 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
         // Gone or unreadable: the tree says so, and nothing in it opens.
       }
       setProjects((current) =>
-        current.map((p) => (p.root !== root ? p : entries ? { ...p, entries, missing: false } : { ...p, missing: true })),
+        current.map((p) => {
+          if (p.root !== root) return p;
+          if (!entries) return p.missing ? p : { ...p, missing: true };
+          if (keepIfSame && !p.missing && JSON.stringify(p.entries) === JSON.stringify(entries)) return p;
+          return { ...p, entries, missing: false };
+        }),
       );
     },
     [files],
+  );
+
+  /**
+   * Reads open files again after an outside change and lets each tab decide (reload,
+   * conflict, missing: `reconcile`). Only reads; never writes and never builds.
+   */
+  const recheck = useCallback(
+    async (change: DiskChange, keepTreeIfSame = false) => {
+      const touched = (path: string) =>
+        change.everything || change.paths.some((p) => p === path || path.startsWith(`${p}/`));
+      const roots = presentRoots().filter((root) => change.everything || change.paths.some((p) => p === root || p.startsWith(`${root}/`)));
+      const paths = [...new Set(docsRef.current.docs.flatMap((doc) => (doc.path && touched(doc.path) ? [doc.path] : [])))];
+      await Promise.all([
+        ...paths.map(async (path) => {
+          const text = await files.readIfExists(path).catch(() => undefined);
+          // Unreadable for another reason (permissions): leave the tab as it is.
+          if (text !== undefined) dispatch({ type: "disk", path, text });
+        }),
+        ...roots.map((root) => refreshProject(root, keepTreeIfSame)),
+      ]);
+    },
+    // presentRoots reads refs only.
+    [files, refreshProject],
   );
 
   // Restore the last session, then pick up files the OS asked us to open.
@@ -145,6 +177,36 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
   useEffect(() => {
     files.setWindowProjects(JSON.parse(rootsKey) as string[]).catch(() => undefined);
   }, [files, rootsKey]);
+
+  // Watch the projects and the open files outside them for changes other programs make.
+  const looseKey = JSON.stringify(
+    documents.docs.flatMap((doc) =>
+      doc.path && !ownerOf(JSON.parse(rootsKey) as string[], doc.path) ? [doc.path] : [],
+    ),
+  );
+  useEffect(() => {
+    files.watch(JSON.parse(rootsKey) as string[], JSON.parse(looseKey) as string[]).catch(() => undefined);
+  }, [files, rootsKey, looseKey]);
+
+  // A burst of outside changes, and coming back to the window (a safety net for what the
+  // watcher missed: only the open files and an unchanged tree are cheap to check).
+  useEffect(() => {
+    let cancelled = false;
+    const stops: (() => void)[] = [];
+    const keep = (stop: () => void) => (cancelled ? stop() : stops.push(stop));
+    files
+      .onDiskChange((change) => void recheck(change))
+      .then(keep)
+      .catch(() => undefined);
+    files
+      .onFocus(() => void recheck({ paths: [], everything: true }, true))
+      .then(keep)
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stops.forEach((stop) => stop());
+    };
+  }, [files, recheck]);
 
   // Dropping a folder on the window adds it as a project; dropping a file opens it.
   const addProjectRef = useRef<(root: string) => Promise<boolean>>(async () => false);
@@ -258,6 +320,17 @@ export function useWorkspace(files: Files, onSaved?: (path: string, text: string
       if (!doc) return false;
       const text = doc.text;
       try {
+        // Saving in place over a file another program changed since we read it: ask.
+        if (doc.path === path) {
+          const disk = await files.readIfExists(path);
+          if (disk !== null && disk !== doc.savedText && disk !== text) {
+            if (!(await files.confirmOverwrite(doc.title).catch(() => false))) {
+              dispatch({ type: "disk", path, text: disk });
+              setNotice({ text: `not saved: ${doc.title} changed on disk`, tone: "error" });
+              return false;
+            }
+          }
+        }
         await files.writeText(path, text);
         dispatch({ type: "saved", key, path, text });
         onSavedRef.current?.(path, text);

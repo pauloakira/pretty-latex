@@ -164,7 +164,18 @@ button {
   color: var(--text);
 }
 
-.tab-is-dirty .tab-dirty {
+.tab-is-dirty /* Gone from disk: the title is struck through until ⌘S writes it back. */
+.tab-missing .tab-title {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-faint);
+}
+
+/* Changed on disk under unsaved edits: the dot turns red until Reload or Keep mine. */
+.tab-conflict .tab-dirty {
+  background: var(--error);
+}
+
+.tab-dirty {
   position: absolute;
   right: 9px;
 }
@@ -854,6 +865,50 @@ button.rail-icon-active {
   min-height: 0;
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* Above the editor: the file changed on disk under unsaved edits, or is gone. */
+.disk-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: rgba(242, 200, 121, 0.08);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.disk-notice strong {
+  color: var(--warn);
+  font-weight: normal;
+}
+
+.disk-notice kbd {
+  font: inherit;
+  color: var(--text);
+}
+
+.disk-notice-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.disk-notice-button {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--glass-panel);
+  color: var(--text-dim);
+  font: inherit;
+  cursor: default;
+}
+
+.disk-notice-button:hover {
+  background: var(--glass-raised);
+  color: var(--text);
 }
 
 .source-empty {
