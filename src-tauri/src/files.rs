@@ -33,6 +33,17 @@ pub fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read {path}: {e}"))
 }
 
+/// The file's text, or None when there's no file there (deleted or renamed by another
+/// program). Other failures are errors.
+#[tauri::command]
+pub fn read_text_if_exists(path: String) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Couldn't read {path}: {e}")),
+    }
+}
+
 #[tauri::command]
 pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| format!("Couldn't save {path}: {e}"))
@@ -308,6 +319,15 @@ mod tests {
         let path = root.path().join("a.tex").to_string_lossy().into_owned();
         write_text_file(path.clone(), "\\section{A}\n".into()).unwrap();
         assert_eq!(read_text_file(path).unwrap(), "\\section{A}\n");
+    }
+
+    #[test]
+    fn a_missing_file_reads_as_none() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("gone.tex").to_string_lossy().into_owned();
+        assert_eq!(read_text_if_exists(path.clone()).unwrap(), None);
+        fs::write(&path, "x").unwrap();
+        assert_eq!(read_text_if_exists(path).unwrap().as_deref(), Some("x"));
     }
 
     #[test]
