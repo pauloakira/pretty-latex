@@ -30,6 +30,9 @@ const glassTheme = EditorView.theme(
       caretColor: "var(--accent)",
     },
     ".cm-line": { padding: "0 24px 0 20px" },
+    // Hanging indent (latexIndent): wrapped rows continue at the line's indentation, which
+    // the line decoration passes in as --hang; the first row stays put.
+    ".cm-line.cm-hanging": { paddingLeft: "calc(20px + var(--hang))", textIndent: "calc(-1 * var(--hang))" },
     ".cm-gutters": {
       backgroundColor: "transparent",
       border: "none",

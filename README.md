@@ -52,6 +52,11 @@ Prerequisites, uninstalling and troubleshooting are in **[INSTALL.md](INSTALL.md
   `\ref{`, `\cite{` and `\input{`/`\includegraphics{` suggest the project's labels,
   `.bib` keys (with author, year and title) and files, and its own `\newcommand`s join
   the list.
+- **Indentation that knows LaTeX.** Enter after `\begin{…}` goes one level in; typing
+  `\end{…}` or a closing brace puts it back at its opener's level. The body of
+  `document` stays flat, and `verbatim`, `lstlisting` and `minted` are left as typed.
+  Tabs or 2 or 4 spaces, whichever the file already uses. Long lines wrap with a hanging
+  indent, so list items stay readable.
 - **Auto-closing brackets.** `{`, `[` and `(` add their closer, or wrap the selected text;
   typing the closer steps over it, and Backspace removes an empty pair. Dollars and
   quotes are left alone.
@@ -97,6 +102,7 @@ details, such as the citation preview, aren't built yet.
 | Git panel / commit from it | ⇧⌘G / ⌘↵ |
 | Find and replace | ⌘F |
 | Completion: accept / close / next tab stop | Tab or ↵ / Esc / Tab |
+| Indent / outdent lines / re-indent selection | Tab / ⇧Tab / ⌥⌘\\ |
 | Quit (asks about unsaved files) | ⌘Q |
 
 ## Develop
