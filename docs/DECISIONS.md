@@ -216,3 +216,47 @@ Card KAN-32. A VS Code (LaTeX Workshop)-style popup, built on `@codemirror/autoc
   selected row and the matched letters, a small coloured glyph per kind. A command's
   description shows on the selected row only; labels, citations and files show theirs
   (file, authors and title) on every row.
+
+## D12 — Files changed on disk by other programs (2026-12-30)
+
+A file was read once, when its tab opened, and ⌘S wrote the tab over whatever was on disk.
+An agent (Codex, Claude Code), `git checkout` or another editor changing a `.tex` or
+`.bib` went unseen, and the next save destroyed its work (KAN-178).
+
+- **Mechanism: a Rust watcher per window** (`src-tauri/src/watch.rs`, the `notify` crate,
+  FSEvents on macOS), not the Tauri fs plugin's watch: the frontend tells it the window's
+  project folders (recursive) and its loose files (their folder, non-recursive, so a file
+  an editor replaces by renaming is still followed), and it sends that window one
+  `disk-changed` event per burst. A burst ends after 150 ms without a change or 800 ms
+  after it began, so an agent rewriting twenty files, or a checkout, is handled once.
+  More than 500 paths (or the OS saying it lost track) becomes "re-check everything".
+  Changes under `build/`, `.git/`, `node_modules/` and `target/` are dropped in Rust. The
+  window coming to the front re-checks the open files as a safety net.
+- **Events are hints; contents decide.** On an event the window reads the touched open
+  files and the rule in `reconcile` (`application/documents.ts`) picks the outcome: gone →
+  keep the tab and its text, marked missing (struck-through title, a strip saying ⌘S
+  writes it back; it counts as unsaved, so closing or quitting asks); the same as the tab
+  → in sync; the same as the text last read or saved → nothing; a clean tab → take the new
+  text; unsaved edits → never touched, the disk text waits behind a "changed on disk"
+  strip with **Reload** (take it) and **Keep mine** (count it as seen, so the next ⌘S
+  saves over it without asking again). Because the rule compares text, the app's own
+  saves (and the build, whose output is in `build/`) never cause a reload or a notice,
+  with no "ignore my next write" bookkeeping that a slow disk or a second window could
+  defeat. Mtimes aren't used: some tools keep them, and equal text is what matters.
+- **Save guard:** ⌘S on a file reads it first; if it differs from both the text last read
+  and the tab's text, a dialog asks before overwriting. Cancel leaves the file alone and
+  shows the strip. This works even when no event came (a network disk, a missed burst).
+- **The editor follows** through a per-document `version`: when it moves, the tab's
+  `EditorState` (the one shown, or the saved one in the `states` map for a background
+  tab) gets one change covering only the span that differs, so the cursor and the scroll
+  stay put as far as the new text allows. **Undo:** the reload is a single undo step of
+  its own, so ⌘Z returns to the text before the reload (as an unsaved change, which ⌘S
+  would then save over the other program's version). Resetting the history was the other
+  option; keeping it matches VS Code and loses nothing.
+- **Tree and completion:** the touched projects are listed again; a new listing makes the
+  completion index rescan that project, so new labels, `.bib` keys and macros appear. A
+  focus re-check keeps an unchanged listing as is, so it costs no rescan.
+- **No build:** an outside change only reads. Builds still start on ⌘S (or the project
+  menu), as before; rebuilding on outside changes is out of scope.
+- Not done: merging the disk version into unsaved edits, a diff view, following a rename
+  to the new name (the tab is marked missing instead).

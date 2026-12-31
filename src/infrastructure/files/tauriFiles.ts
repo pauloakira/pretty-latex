@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
-import type { Files, ProjectScan } from "../../domain/files";
+import type { DiskChange, Files, ProjectScan } from "../../domain/files";
 import { parseSession, type ProjectEntry, type Session } from "../../domain/project";
 
 const SOURCE_FILTERS = [
@@ -39,13 +39,31 @@ export const tauriFiles: Files = {
       cancelLabel: "Cancel",
     });
   },
+  confirmOverwrite(title) {
+    return ask(`${title} was changed on disk by another program since you opened it. Save over it with your version?`, {
+      title: "Changed on disk",
+      kind: "warning",
+      okLabel: "Overwrite",
+      cancelLabel: "Cancel",
+    });
+  },
 
   readText: (path) => call<string>("read_text_file", { path }),
+  readIfExists: (path) => call<string | null>("read_text_if_exists", { path }),
   // A raw IPC response: arrives as an ArrayBuffer, not JSON.
   readBytes: async (path) => new Uint8Array(await call<ArrayBuffer>("read_file_bytes", { path })),
   writeText: (path, text) => call<void>("write_text_file", { path, contents: text }),
   listProject: (root) => call<ProjectEntry[]>("list_project", { root }),
   scanProject: (root) => call<ProjectScan>("scan_project", { root }),
+
+  watch: (roots, files) => call<void>("watch_paths", { roots, files }),
+  // Sent to this window only, by src-tauri/src/watch.rs.
+  onDiskChange: (handler) =>
+    getCurrentWebviewWindow().listen<DiskChange>("disk-changed", (event) => handler(event.payload)),
+  onFocus: (handler) =>
+    getCurrentWebviewWindow().onFocusChanged((event) => {
+      if (event.payload) handler();
+    }),
 
   async loadSession() {
     const raw = await call<string | null>("read_session");

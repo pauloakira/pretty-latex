@@ -11,8 +11,17 @@ export type Doc = {
   path: string | null;
   title: string;
   text: string;
-  /** The text as last read from or written to disk. */
+  /**
+   * The text as last read from or written to disk (or, after Keep mine, the disk text the
+   * user chose to overwrite). Disk text that differs from it is an outside change.
+   */
   savedText: string;
+  /** The file was deleted or renamed by another program: the tab keeps its text. */
+  missing: boolean;
+  /** Disk text that changed under unsaved edits, waiting for Reload or Keep mine. */
+  conflict: string | null;
+  /** Counts the times the text was replaced from disk, so the editor knows to follow. */
+  version: number;
 };
 
 export type Documents = {
@@ -31,9 +40,35 @@ export type DocumentsAction =
   | { type: "close"; key: string }
   | { type: "activate"; key: string }
   | { type: "activatePath"; path: string }
-  | { type: "cycle"; delta: 1 | -1 };
+  | { type: "cycle"; delta: 1 | -1 }
+  /** What is on disk now at `path` (null: no file there), read after an outside change. */
+  | { type: "disk"; path: string; text: string | null }
+  /** The changed-on-disk notice: take the disk version, or keep the editor's. */
+  | { type: "reload"; key: string }
+  | { type: "keepMine"; key: string };
 
-export const isDirty = (doc: Doc): boolean => doc.text !== doc.savedText;
+/** Unsaved: edited since the last save, or the file is gone from disk. */
+export const isDirty = (doc: Doc): boolean => doc.text !== doc.savedText || doc.missing;
+
+/**
+ * What a tab does with the text now on disk (null: the file is gone). The rule, in order:
+ * gone → keep the text, mark it missing; the same as the tab → in sync (the app's own
+ * save lands here); the same as last known → nothing changed; a clean tab → take the
+ * new text; a tab with unsaved edits → never touched, the disk text waits as a conflict.
+ * Returns `doc` itself when nothing changes.
+ */
+export function reconcile(doc: Doc, disk: string | null): Doc {
+  if (disk === null) return doc.missing && doc.conflict === null ? doc : { ...doc, missing: true, conflict: null };
+  const found = doc.missing ? { ...doc, missing: false } : doc;
+  if (disk === found.text) {
+    return found.savedText === disk && found.conflict === null ? found : { ...found, savedText: disk, conflict: null };
+  }
+  if (disk === found.savedText) return found.conflict === null ? found : { ...found, conflict: null };
+  if (found.text === found.savedText) {
+    return { ...found, text: disk, savedText: disk, conflict: null, version: found.version + 1 };
+  }
+  return found.conflict === disk ? found : { ...found, conflict: disk };
+}
 
 export function activeDoc(state: Documents): Doc | null {
   return state.docs.find((doc) => doc.key === state.activeKey) ?? null;
@@ -43,13 +78,17 @@ export function documentsReducer(state: Documents, action: DocumentsAction): Doc
   switch (action.type) {
     case "open": {
       const existing = state.docs.find((doc) => doc.path === action.path);
-      if (existing) return { ...state, activeKey: existing.key };
+      // Already open: just read, so it's also a chance to catch up with the disk.
+      if (existing) return { ...update(state, existing.key, (doc) => reconcile(doc, action.text)), activeKey: existing.key };
       const doc: Doc = {
         key: `doc-${state.nextId}`,
         path: action.path,
         title: basename(action.path),
         text: action.text,
         savedText: action.text,
+        missing: false,
+        conflict: null,
+        version: 0,
       };
       return { docs: [...state.docs, doc], activeKey: doc.key, nextId: state.nextId + 1 };
     }
@@ -62,6 +101,9 @@ export function documentsReducer(state: Documents, action: DocumentsAction): Doc
         text,
         // A new document starts clean: closing an untouched one shouldn't ask.
         savedText: text,
+        missing: false,
+        conflict: null,
+        version: 0,
       };
       return { docs: [...state.docs, doc], activeKey: doc.key, nextId: state.nextId + 1 };
     }
@@ -75,6 +117,8 @@ export function documentsReducer(state: Documents, action: DocumentsAction): Doc
         // Typing may have continued while the write was in flight: only what was written
         // counts as saved.
         savedText: action.text,
+        missing: false,
+        conflict: null,
       }));
     case "close": {
       const index = state.docs.findIndex((doc) => doc.key === action.key);
@@ -91,6 +135,27 @@ export function documentsReducer(state: Documents, action: DocumentsAction): Doc
       const doc = state.docs.find((d) => d.path === action.path);
       return doc ? { ...state, activeKey: doc.key } : state;
     }
+    case "disk": {
+      let changed = false;
+      const docs = state.docs.map((doc) => {
+        if (doc.path !== action.path) return doc;
+        const next = reconcile(doc, action.text);
+        changed ||= next !== doc;
+        return next;
+      });
+      return changed ? { ...state, docs } : state;
+    }
+    case "reload":
+      return update(state, action.key, (doc) =>
+        doc.conflict === null
+          ? doc
+          : { ...doc, text: doc.conflict, savedText: doc.conflict, conflict: null, version: doc.version + 1 },
+      );
+    case "keepMine":
+      // The disk text counts as seen: the next ⌘S overwrites it without asking again.
+      return update(state, action.key, (doc) =>
+        doc.conflict === null ? doc : { ...doc, savedText: doc.conflict, conflict: null },
+      );
     case "cycle": {
       if (state.docs.length === 0) return state;
       const index = state.docs.findIndex((doc) => doc.key === state.activeKey);

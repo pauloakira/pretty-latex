@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cursorBottomMargin, Editor, type CursorStyle } from "./Editor";
+import { cursorBottomMargin, Editor, reloadSpec, type CursorStyle } from "./Editor";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,9 +104,45 @@ describe("Editor", () => {
     expect(view.state.doc.toString()).toBe("fresh");
   });
 
+  it("takes text reloaded from disk, keeping the cursor, as one undo step", () => {
+    const onChange = vi.fn();
+    const view = mount("one\ntwo\nthree\n", { onChange });
+    act(() => view.dispatch({ selection: { anchor: 8 } })); // at "three"
+    const reload = (text: string, version: number) =>
+      act(() => root.render(<Editor docKey="a" text={text} reloads={[{ key: "a", text, version }]} onChange={onChange} />));
+    reload("one\nTWO, longer\nthree\n", 1);
+    expect(view.state.doc.toString()).toBe("one\nTWO, longer\nthree\n");
+    expect(view.state.sliceDoc(view.state.selection.main.head, view.state.selection.main.head + 5)).toBe("three");
+    // The same version again changes nothing.
+    reload("ignored", 1);
+    expect(view.state.doc.toString()).toBe("one\nTWO, longer\nthree\n");
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe("one\ntwo\nthree\n");
+  });
+
+  it("reloads a document in the background, shown when switched to", () => {
+    const view = mount("a-text");
+    act(() => root.render(<Editor docKey="b" text="b-text" />));
+    act(() => root.render(<Editor docKey="b" text="b-text" reloads={[{ key: "a", text: "a-new", version: 1 }]} />));
+    expect(view.state.doc.toString()).toBe("b-text");
+    act(() => root.render(<Editor docKey="a" text="a-new" reloads={[{ key: "a", text: "a-new", version: 1 }]} />));
+    expect(view.state.doc.toString()).toBe("a-new");
+  });
+
   it("highlights the active line", () => {
     mount("one\ntwo");
     expect(container.querySelector(".cm-activeLine")).not.toBeNull();
+  });
+});
+
+describe("reloadSpec", () => {
+  it("replaces only the part that differs", () => {
+    expect(reloadSpec("abcXdef", "abcYYdef")?.changes).toEqual({ from: 3, to: 4, insert: "YY" });
+    expect(reloadSpec("aaa", "aaaa")?.changes).toEqual({ from: 3, to: 3, insert: "a" });
+    expect(reloadSpec("abc", "")?.changes).toEqual({ from: 0, to: 3, insert: "" });
+    expect(reloadSpec("same", "same")).toBeNull();
   });
 });
 

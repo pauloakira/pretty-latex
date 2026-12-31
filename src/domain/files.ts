@@ -8,6 +8,12 @@ export type ProjectScan = {
   files: string[];
 };
 
+/**
+ * Changes another program made on disk, in one burst: the paths (files or folders), or
+ * `everything` when there were too many to list.
+ */
+export type DiskChange = { paths: string[]; everything: boolean };
+
 /** The answer to "these files have unsaved changes": save them, throw them away, or stop. */
 export type UnsavedAnswer = "save" | "discard" | "cancel";
 
@@ -26,13 +32,28 @@ export interface Files {
   /** Ask before throwing away unsaved changes to `title`. True means discard. */
   confirmDiscard(title: string): Promise<boolean>;
 
+  /** Ask before saving over a file another program changed. True means overwrite. */
+  confirmOverwrite(title: string): Promise<boolean>;
+
   readText(path: string): Promise<string>;
+  /** The file's text, or null when there's no file there (deleted or renamed). */
+  readIfExists(path: string): Promise<string | null>;
   /** Raw bytes, for the built PDF. */
   readBytes(path: string): Promise<Uint8Array>;
   writeText(path: string, text: string): Promise<void>;
   listProject(root: string): Promise<ProjectEntry[]>;
   /** A project's .tex/.bib texts and linkable files, for the editor's completion. */
   scanProject(root: string): Promise<ProjectScan>;
+
+  /**
+   * Watch these project folders (and everything in them, but build/ and .git/) and these
+   * single files for this window, replacing what it watched before.
+   */
+  watch(roots: string[], files: string[]): Promise<void>;
+  /** Bursts of changes to what this window watches. Resolves to an unsubscribe function. */
+  onDiskChange(handler: (change: DiskChange) => void): Promise<() => void>;
+  /** The window came to the front (a chance to catch what the watcher missed). */
+  onFocus(handler: () => void): Promise<() => void>;
 
   loadSession(): Promise<Session | null>;
   saveSession(session: Session): Promise<void>;

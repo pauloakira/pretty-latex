@@ -1,12 +1,14 @@
 //! Rust core of pretty-latex: the glass window, the file commands in `files`, the
 //! latexmk build in `latex`, jumping between source and PDF in `synctex`, commit/push in
-//! `git`, several windows in `windows` and asking about unsaved files on ⌘Q in `quit`.
+//! `git`, several windows in `windows`, asking about unsaved files on ⌘Q in `quit` and
+//! noticing changes other programs make on disk in `watch`.
 
 mod files;
 mod git;
 mod latex;
 mod quit;
 mod synctex;
+mod watch;
 mod windows;
 
 use tauri::Manager;
@@ -55,10 +57,12 @@ pub fn run() {
         .manage(windows::Windows::default())
         .manage(latex::Builds::default())
         .manage(quit::Quit::default())
+        .manage(watch::Watchers::default())
         .menu(quit::menu)
         .on_menu_event(quit::on_menu_event)
         .invoke_handler(tauri::generate_handler![
             files::read_text_file,
+            files::read_text_if_exists,
             files::write_text_file,
             files::read_file_bytes,
             files::list_project,
@@ -79,6 +83,7 @@ pub fn run() {
             git::git_push,
             quit::set_window_unsaved,
             quit::continue_quit,
+            watch::watch_paths,
         ])
         .setup(|app| {
             if let Some(window) = app.get_webview_window(windows::MAIN) {
@@ -108,6 +113,7 @@ pub fn run() {
                 ..
             } => {
                 quit::forget(app, &label);
+                watch::forget(app, &label);
                 windows::on_window_destroyed(app, &label);
             }
             _ => {}

@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Files, UnsavedAnswer } from "../domain/files";
+import type { DiskChange, Files, UnsavedAnswer } from "../domain/files";
 import type { ProjectEntry, Session } from "../domain/project";
 
 /**
@@ -26,6 +26,12 @@ export function memoryFiles(initial: Record<string, string> = {}, session: Sessi
     quitRequested: null as (() => void) | null,
     /** Set when the window really closed (its close handler said yes). */
     windowClosed: false,
+    /** What "save over a file changed on disk?" answers. */
+    overwrite: false,
+    /** The last folders and files the window asked to watch. */
+    watched: { roots: [] as string[], files: [] as string[] },
+    diskChange: null as ((change: DiskChange) => void) | null,
+    focus: null as (() => void) | null,
   };
 
   const listProject = (root: string): ProjectEntry[] => {
@@ -52,6 +58,8 @@ export function memoryFiles(initial: Record<string, string> = {}, session: Sessi
       if (text === undefined) throw new Error(`Couldn't read ${path}`);
       return text;
     }),
+    confirmOverwrite: vi.fn(async (_title: string) => state.overwrite),
+    readIfExists: vi.fn(async (path: string) => disk.get(path) ?? null),
     readBytes: vi.fn(async (path: string) => {
       const text = disk.get(path);
       if (text === undefined) throw new Error(`Couldn't read ${path}`);
@@ -70,6 +78,21 @@ export function memoryFiles(initial: Record<string, string> = {}, session: Sessi
       return {
         sources: inside.filter((p) => /\.(tex|ltx|sty|cls|bib)$/i.test(p)).map((path) => ({ path, text: disk.get(path) ?? "" })),
         files: inside.filter((p) => /\.(tex|ltx|png|jpe?g|pdf|eps|svg)$/i.test(p)),
+      };
+    }),
+    watch: vi.fn(async (roots: string[], watchedFiles: string[]) => {
+      state.watched = { roots, files: watchedFiles };
+    }),
+    onDiskChange: vi.fn(async (handler: (change: DiskChange) => void) => {
+      state.diskChange = handler;
+      return () => {
+        state.diskChange = null;
+      };
+    }),
+    onFocus: vi.fn(async (handler: () => void) => {
+      state.focus = handler;
+      return () => {
+        state.focus = null;
       };
     }),
     loadSession: vi.fn(async () => state.session),

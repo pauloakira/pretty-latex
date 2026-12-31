@@ -53,14 +53,22 @@ export function TitleBar({
         {tabs.map((tab) => (
           <span
             key={tab.id}
-            className={`tab${tab.id === activeTabId ? " tab-active" : ""}${tab.dirty ? " tab-is-dirty" : ""}`}
+            className={`tab${tab.id === activeTabId ? " tab-active" : ""}${tab.dirty ? " tab-is-dirty" : ""}${tab.disk ? ` tab-${tab.disk}` : ""}`}
           >
             {tab.color && <span className="tab-project" style={{ background: tab.color }} aria-hidden />}
             <button
               type="button"
               className="tab-title"
               aria-current={tab.id === activeTabId ? "page" : undefined}
-              title={tab.path ?? "Not saved yet"}
+              title={
+                tab.path
+                  ? tab.disk === "missing"
+                    ? `${tab.path} (deleted or moved on disk)`
+                    : tab.disk === "conflict"
+                      ? `${tab.path} (changed on disk)`
+                      : tab.path
+                  : "Not saved yet"
+              }
               onClick={() => onSelectTab(tab.id)}
             >
               {tab.title}
